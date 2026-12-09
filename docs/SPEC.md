@@ -1,280 +1,641 @@
-APRIV: Agent Post-Rollback Integrity Verifier
-Specification Version: 0.1.0
-Document Status: Draft
+# APRIV
+
+**Agent Post-Rollback Integrity Verifier**
+
+Specification Version: 0.1.0  
+Status: Draft  
 Project Stage: Initial Prototype / MVP
 
-“Don’t trust the rollback report — verify the real state.”
+> Don't trust the rollback. Verify the state.
 
-1. Project Overview
-APRIV (Agent Post-Rollback Integrity Verifier) is an independent, read-only verification framework used to assess whether a system, after a rollback operation has been performed, satisfies predefined recovery requirements.
+---
 
-APRIV does not perform rollback operations, does not repair damaged state, and does not replace existing recovery mechanisms. Instead, it independently observes the post-rollback state, compares it against a trusted recovery baseline and predefined recovery invariants, and generates evidence-based verification results.
+## 1. Project Overview
 
-The core goal of APRIV is: to make rollback outcomes independently verifiable, rather than relying solely on the success report issued by the rollback mechanism itself.
+APRIV (Agent Post-Rollback Integrity Verifier) is an independent, read-only verification framework designed to evaluate whether a system's state satisfies predefined recovery requirements after a rollback operation.
 
-This document explicitly distinguishes between the project’s long-term vision and the specific requirements of version 0.1.0.
+APRIV does not perform rollback operations, repair damaged state, or replace existing recovery mechanisms. Instead, it independently obtains or references recovery baselines, observes post-rollback state, evaluates recovery invariants, and produces evidence-based verification results.
 
-2. Problem Statement
-When executing tasks, an AI Agent may modify files, databases, configurations, application data, and other external resources.
+APRIV is designed to support heterogeneous AI Agent environments through a standardized core, defined invocation interfaces, and an extensible adapter system.
 
-When an Agent makes a mistake, a rollback mechanism may attempt to restore the system to an earlier state. However, a rollback operation reporting success does not mean that all relevant state has actually been restored.
+The framework separates the responsibilities of baseline acquisition, state observation, verification, and recovery execution. Recovery operations remain the responsibility of external recovery mechanisms.
+
+The primary goal of APRIV is to make rollback results independently verifiable rather than relying solely on the success reports of the rollback mechanism itself.
+
+This specification distinguishes the long-term project vision from the concrete requirements of version 0.1.0.
+
+## 2. Problem Statement
+
+AI Agents can modify files, databases, configurations, application data, and other external resources while performing tasks.
+
+When an Agent makes a mistake, a rollback mechanism may attempt to restore the system to an earlier state. However, a rollback operation reporting success does not necessarily mean that every relevant state has actually been restored.
 
 Potential problems include:
 
-Partial modifications still remain after rollback.
-Only some of the affected state is recovered.
-Recovery outcomes are inconsistent across different resources.
-The rollback mechanism reports success without sufficient evidence.
-Some resources cannot be inspected.
-The state being inspected changes again during the verification process.
-The recovery baseline itself is incomplete or untrustworthy.
-Existing rollback mechanisms focus primarily on performing the recovery operation, whereas APRIV focuses on independently assessing the actual outcome of those operations.
+- Some modifications remain after rollback.
+- Only part of the affected state is restored.
+- Different resources are restored inconsistently.
+- The rollback mechanism reports success without sufficient evidence.
+- Some resources cannot be inspected.
+- The observed state changes during verification.
+- The recovery baseline itself is incomplete or untrustworthy.
+- The baseline acquisition process captures an inconsistent state.
+- Different Agent environments expose different capabilities and interfaces.
 
-3. Project Vision and Scope
-3.1 Long-Term Vision
-The long-term vision of APRIV is to establish a general-purpose post-rollback integrity verification framework capable of covering different types of state domains.
+Existing rollback mechanisms primarily focus on performing recovery operations. APRIV focuses on independently evaluating the results of those operations.
+
+A general verification framework must also address how trustworthy baselines are obtained, how different Agent environments are integrated, and how the limitations of each observation method are represented.
+
+## 3. Project Vision and Scope
+
+### 3.1 Long-Term Vision
+
+The long-term vision of APRIV is to provide a general, extensible framework for post-rollback integrity verification across heterogeneous Agent environments and different state domains.
 
 Potential state domains include:
 
-File systems
-Databases
-Application and service configurations
-Agent memory and internal state
-External APIs and remote services
-Multi-agent environments
-Other observable external resources
-The long-term goal is to enable the verification framework to scale to heterogeneous systems, with clearly defined verification boundaries and traceable evidence preserved.
+- File systems.
+- Databases.
+- Application and service configurations.
+- Agent memory and internal state.
+- External APIs and remote services.
+- Multi-Agent environments.
+- Other observable external resources.
 
-These items belong to the project vision and do not represent features that must be implemented in version 0.1.0.
+APRIV aims to provide a common verification model without requiring every Agent or state domain to use the same internal implementation.
 
-3.2 Scope of Version 0.1.0
-The focus of version 0.1.0 is to establish a minimal, repeatable end-to-end verification process.
+The long-term framework is expected to provide:
 
-The goals of the initial prototype include:
+- A standardized core for baseline management, evidence management, and verification.
+- Standardized invocation interfaces for Agent environments and external tools.
+- An adapter system for domain-specific baseline acquisition and state observation.
+- An independently managed runtime for acquisition and verification tasks.
+- Optional integration mechanisms for enforcing baseline acquisition before Agent task execution.
+- A user interface for configuring integrations, managing baselines, and reviewing reports.
+- Extensible protocols and development tools for third-party adapters.
 
-Obtaining or establishing a trusted recovery baseline.
-Defining a limited set of recovery invariants.
-Independently observing the post-rollback state.
-Comparing the actually observed state against the baseline and recovery invariants.
-Identifying confirmed state discrepancies.
-Distinguishing between confirmed discrepancies and cases where no reliable conclusion can be drawn.
-Generating a structured verification report with supporting evidence.
-The initial implementation will select only a limited and controllable set of state domains.
+These capabilities represent the project vision. They are not commitments for version 0.1.0.
 
-File systems and SQLite databases can serve as candidate implementation domains. The final choice will be determined during the technical research and prototype design phase.
+### 3.2 Version 0.1.0 Scope
 
-Version 0.1.0 does not aim to support all Agents, all rollback mechanisms, all databases, or all external services.
+Version 0.1.0 focuses on establishing a minimal, reproducible end-to-end verification workflow.
 
-4. Design Principles
-4.1 Independence
-Credential separation (require): APRIV must operate as an entity independent of the system under evaluation; its evidence storage and report output locations must not be writable by that entity.
-Permission superset declaration (require): Every verification report must list the read credentials actually used by APRIV and explicitly declare which write scopes of the evaluated system they do and do not cover.
-Temporal constraints (require): The report must declare the start and end times of the verification window, and whether the evaluated system was in an isolated state during that window; if it was not isolated, this must be disclosed as a limitation under limitations.
-Baseline chain of trust (require): The baseline must be traceable to its generating entity and generation time; when it cannot be traced, the conclusion can only be UNKNOWN (which is exactly implemented as a hard rule by §9.3, rather than being merely a reminder).
-4.2 Read-Only Verification
-APRIV should not actively modify the business state being verified.
+The initial prototype aims to:
 
-If observation operations inevitably produce side effects, those side effects must be recorded and controlled.
+1. Obtain or establish a trusted recovery baseline for a limited state domain.
+2. Define a limited set of recovery invariants.
+3. Independently observe the post-rollback state.
+4. Compare observed state against the baseline and invariants.
+5. Identify confirmed state differences.
+6. Distinguish confirmed differences from situations where verification is inconclusive.
+7. Produce a structured verification report containing supporting evidence.
 
-4.3 Evidence-Based
+The initial implementation will use a limited and controlled set of state domains. A workspace file system is a candidate for the first implementation.
+
+The initial prototype may use a built-in acquisition mechanism rather than implementing the complete third-party adapter ecosystem.
+
+Version 0.1.0 does not aim to support every Agent, rollback mechanism, database, state domain, or external service.
+
+### 3.3 Responsibility Boundaries
+
+APRIV is responsible for:
+
+- Managing and validating recovery baselines.
+- Coordinating supported baseline acquisition and observation mechanisms.
+- Evaluating recovery invariants.
+- Managing verification evidence.
+- Producing verification results and reports.
+- Exposing defined interfaces for external integrations.
+
+APRIV is not responsible for:
+
+- Executing rollback operations.
+- Repairing or restoring damaged business state.
+- Replacing Agent task schedulers or rollback systems.
+- Guaranteeing that every external state can be observed or captured.
+- Guaranteeing that every Agent environment supports enforceable task interception.
+
+External recovery mechanisms remain responsible for performing recovery operations. APRIV independently evaluates their results.
+
+## 4. Design Principles
+
+### 4.1 Independence
+
+APRIV should not rely exclusively on the Agent or rollback mechanism being evaluated.
+
+Where practical, baseline acquisition, evidence storage, and verification should be separated from the Agent's execution authority.
+
+Adapters and external integrations must declare their trust assumptions and dependencies.
+
+An adapter's successful response must not, by itself, be treated as proof that the acquired baseline is trustworthy.
+
+### 4.2 Read-Only Verification
+
+APRIV should not intentionally modify the business state being verified.
+
+Baseline acquisition may create independent copies, snapshots, or evidence records in APRIV-managed storage. These operations must not be confused with modifying the state being evaluated.
+
+Any unavoidable side effects associated with observation or acquisition must be documented and controlled.
+
+### 4.3 Evidence-Based Results
+
 Every verification conclusion must be supported by identifiable evidence.
 
-4.4 Fail-Closed
-When evidence is insufficient, incomplete, conflicting, or unreliable, it must never be interpreted as a successful verification.
+Evidence should be traceable to its source, acquisition method, relevant time, and associated verification operation.
 
-4.5 Explicit Verification Scope
-Every verification must explicitly state what was checked and what was not checked.
+### 4.4 Fail-Closed
 
-A successful verification does not mean that unobserved resources have also been recovered.
+Insufficient, incomplete, conflicting, or unreliable evidence must never be interpreted as a successful verification.
 
-4.6 Extensibility
-The verification model should allow new state domains and verification methods to be added later without redesigning the entire framework.
+If required baseline or observation conditions cannot be satisfied, APRIV must report an inconclusive result rather than assume success.
 
-5. Core Concepts
-5.1 Recovery Baseline
-A recovery baseline is a trusted reference state used to evaluate the state actually observed after rollback.
+### 4.5 Explicit Verification Scope
 
-Possible sources include independently captured snapshots, trusted version histories, or other verifiable records.
+Every baseline and verification operation must declare what it covers and what it does not cover.
 
-The success report issued by the rollback mechanism under evaluation must not, on its own, be taken as proof that the recovery baseline is trustworthy or that recovery has succeeded.
+A successful result must not imply that unobserved resources have also been restored.
 
-The trustworthiness, completeness, and provenance of the baseline are core concerns for APRIV.
+### 4.6 Extensibility
 
-5.2 Recovery Invariants
-Recovery invariants are conditions that must be satisfied after rollback.
+The verification model should allow additional state domains, Agent integrations, adapters, and verification methods to be introduced without redesigning the entire framework.
 
-For example:
+Extensions must follow defined interfaces and explicitly declare their capabilities and limitations.
 
-Exactly identical to a previous value.
-No unauthorized modifications exist.
-Consistency is maintained across related resources.
-Predefined state constraints are satisfied.
-Not all recovery invariants require exact byte-for-byte equality.
+### 4.7 Separation of Responsibilities
 
-5.3 Observed State
-The observed state is the system state independently collected by APRIV after the rollback operation has completed.
+Baseline acquisition, Agent integration, verification, and rollback execution should remain distinct responsibilities.
 
-5.4 Evidence
+APRIV may coordinate these operations, but it must not treat the ability to request a rollback as part of its verification responsibility.
+
+## 5. Core Concepts
+
+### 5.1 Recovery Baseline
+
+A Recovery Baseline is a trusted reference representing the expected state against which post-rollback observations are evaluated.
+
+A baseline may contain actual captured state data, structured state descriptions, evidence records, or references to independently maintained snapshots.
+
+Possible acquisition methods include:
+
+- File or volume snapshots.
+- Domain-specific backup or export mechanisms.
+- Database-native backup mechanisms.
+- Trusted version history.
+- Structured state observations.
+- Other verifiable records.
+
+APRIV must not assume that every state domain can be represented by a direct copy.
+
+Each baseline must identify its source, acquisition method, time, covered state domains, consistency properties, and trust assumptions.
+
+A rollback mechanism's own success report must not be treated as sufficient proof of the baseline or of successful recovery.
+
+### 5.2 Recovery Invariants
+
+Recovery Invariants are conditions that must hold after rollback.
+
+They may include:
+
+- Exact equality with a previous value.
+- The absence of unauthorized modifications.
+- Consistency between related resources.
+- Compliance with predefined state constraints.
+
+Not every invariant necessarily requires byte-for-byte equality.
+
+### 5.3 Observed State
+
+Observed State is the state independently collected by APRIV or its authorized observation adapters after the rollback operation.
+
+The observation method and its limitations must be recorded.
+
+### 5.4 Evidence
+
 Evidence is the information used to support a verification conclusion.
 
-For example:
+Examples include:
 
-File contents and their hash values.
-Database records.
-Version identifiers.
-Timestamps.
-Snapshot references.
-Structured observation results.
-Evidence should be traceable to its source and associated with the verification operation that collected it.
+- File contents and hashes.
+- Database records.
+- Version identifiers.
+- Timestamps.
+- Snapshot references.
+- Structured observation results.
+- Adapter acquisition records.
+- Integrity verification results.
 
-5.5 Verification Scope
-The verification scope defines the resources, conditions, and boundaries covered by a verification.
+Evidence should be traceable to its source and associated with the operation that collected it.
 
-It should explicitly list the relevant resources and disclose all excluded or inaccessible parts.
+### 5.5 Verification Scope
 
-6. Verification Model
-The initial verification process includes the following stages:
+Verification Scope defines the resources, conditions, and boundaries covered by a verification operation.
 
-Baseline Acquisition: Obtain and validate the recovery baseline.
-Scope Definition: Determine the resources and recovery invariants to be checked.
-State Observation: Independently collect the post-rollback state.
-Evidence Validation: Check the availability, completeness, and relevance of the evidence.
-Invariant Evaluation: Compare the actually observed state against the baseline and recovery invariants.
-Result Classification: Determine whether the result is PASS, DRIFT, or UNKNOWN.
-Report Generation: Generate a structured report containing evidence and limitation statements.
-If the baseline is invalid, the evidence is insufficient, or a necessary resource cannot be inspected, APRIV must not output PASS.
+It should identify relevant resources and explicitly disclose any exclusions or inaccessible areas.
 
-7. Verification Results
+### 5.6 Adapter
+
+An Adapter is an extension component that connects APRIV to a specific Agent environment, state domain, or acquisition and observation mechanism.
+
+An adapter may provide capabilities such as:
+
+- Acquiring baseline state.
+- Observing current state.
+- Describing supported resources.
+- Reporting acquisition consistency.
+- Providing evidence references.
+- Declaring limitations and side effects.
+
+Adapters must declare their capabilities and trust assumptions. APRIV must not assume that all adapters provide equivalent guarantees.
+
+### 5.7 APRIV Runtime
+
+The APRIV Runtime is the execution environment responsible for managing baseline acquisition, adapter invocation, verification tasks, evidence persistence, and task status.
+
+The long-term design aims to keep runtime tasks independent of the lifecycle of an Agent conversation wherever the host environment permits.
+
+### 5.8 Agent Integration Interface
+
+The Agent Integration Interface is the standardized mechanism through which an Agent environment or external integration can request APRIV operations and receive structured results.
+
+Possible interfaces include APIs, command-line tools, protocol-based integrations, or other defined invocation methods.
+
+The existence of a common interface does not guarantee that every Agent supports every integration capability.
+
+### 5.9 Execution Gate
+
+An Execution Gate is a host-level mechanism that prevents an Agent task from beginning until required APRIV operations have completed successfully.
+
+A prompt instruction asking an Agent to invoke APRIV is not an enforceable execution gate.
+
+Enforcement requires support from the Agent host, scheduler, runtime, or another component with actual authority over task execution.
+
+## 6. Architecture and Integration Model
+
+### 6.1 Core Architecture
+
+The long-term APRIV architecture may consist of the following logical components:
+
+- **APRIV Core:** Provides baseline management, evidence management, invariant evaluation, result classification, and shared data models.
+- **APRIV Runtime:** Manages acquisition and verification tasks independently of Agent conversation state where possible.
+- **Integration Interfaces:** Expose standardized operations to Agent environments and external applications.
+- **Adapter System:** Connects the core to specific Agents, state domains, and acquisition mechanisms.
+- **User Interface:** Allows users to configure integrations, select protected workspaces or sessions, manage baselines, and review reports.
+
+These are logical responsibilities. Their physical deployment may vary.
+
+### 6.2 Standardized Invocation
+
+APRIV should expose a documented and stable invocation model.
+
+Potential operations include:
+
+- Create a baseline.
+- Query baseline status.
+- Retrieve baseline metadata.
+- Request post-rollback verification.
+- Query verification status.
+- Retrieve verification reports and evidence references.
+- Discover available adapters and declared capabilities.
+
+The exact API, command syntax, authentication model, and transport protocols will be defined in later technical specifications.
+
+### 6.3 Agent Integration
+
+An Agent may interact with APRIV through an available integration mechanism.
+
+Integration levels may include:
+
+1. **Agent-Initiated Invocation:** The Agent or its tools explicitly request APRIV operations.
+2. **Host-Managed Integration:** The Agent host invokes APRIV as part of its task lifecycle.
+3. **Enforced Execution Gate:** The Agent host prevents task execution until required baseline acquisition has completed.
+
+Agent-initiated invocation improves accessibility but does not guarantee that an Agent will always invoke APRIV.
+
+A system prompt or instruction may encourage invocation, but must not be treated as a security boundary or enforcement mechanism.
+
+Only an integration with sufficient host-level execution authority can enforce a mandatory pre-execution baseline requirement.
+
+### 6.4 User-Defined and Third-Party Adapters
+
+The long-term design should allow users and third parties to develop adapters for their own Agent environments and state domains.
+
+APRIV should provide a documented adapter protocol and, where practical, a development SDK and compatibility tests.
+
+Adapters must declare:
+
+- Supported Agent environments or state domains.
+- Supported acquisition and observation operations.
+- Required permissions and credentials.
+- Acquisition consistency guarantees.
+- Evidence formats and references.
+- Known limitations and side effects.
+- Version and compatibility information.
+
+An adapter's declaration is not, by itself, proof of its correctness or trustworthiness.
+
+### 6.5 Runtime Independence
+
+APRIV acquisition and verification tasks should not depend on an Agent conversation remaining active.
+
+Where supported by the deployment environment, APRIV should persist task state and continue an already accepted operation if the Agent conversation is paused, suspended, or cancelled.
+
+This does not guarantee survival after operating-system shutdown, process termination, host failure, or loss of required external resources.
+
+Runtime independence is a long-term architectural objective and is not a requirement for the version 0.1.0 prototype.
+
+### 6.6 Execution Gate Limitations
+
+A mandatory pre-execution baseline requires control over the Agent's actual task execution path.
+
+APRIV cannot guarantee that an Agent will wait for baseline acquisition merely by injecting instructions into its system prompt.
+
+If the Agent host does not expose an enforceable interception or scheduling mechanism, APRIV can provide invocation and reporting capabilities but cannot guarantee that the Agent will not begin work first.
+
+The integration must declare whether its execution gate is enforced, advisory, or unavailable.
+
+## 7. Baseline Acquisition Model
+
+### 7.1 Acquisition Methods
+
+APRIV should support different acquisition methods according to the characteristics of each state domain.
+
+Possible methods include:
+
+- Direct copying for suitable static or controlled resources.
+- File-system or volume snapshots.
+- Database-native backups or exports.
+- Domain-specific APIs.
+- Version history and audit records.
+- Structured observations.
+- References to independently maintained snapshots.
+
+A direct copy must not automatically be considered a consistent representation of a state domain.
+
+### 7.2 Baseline Acquisition Requirements
+
+Each acquisition operation should record:
+
+- Baseline identifier.
+- Acquisition start and completion times.
+- Acquisition source and adapter identity.
+- Initiating user, host, or process where available.
+- Covered resources and state domains.
+- Acquisition method.
+- Consistency guarantees and assumptions.
+- Integrity information.
+- Permissions and relevant access limitations.
+- Known omissions and side effects.
+
+### 7.3 Acquisition Consistency
+
+A baseline should represent a sufficiently well-defined state for its declared verification purpose.
+
+If the source changes during acquisition, the adapter must either use a mechanism that provides an appropriate consistent view or report the resulting limitation.
+
+Examples of possible consistency mechanisms include:
+
+- Atomic or point-in-time snapshots.
+- Transaction-consistent database backups.
+- Controlled write suspension.
+- Version-based observation.
+- Repeated observations with explicit stability checks.
+
+Repeated observation alone does not guarantee atomic consistency.
+
+If acquisition consistency cannot be established to the required level, the baseline must be marked as limited or unsuitable for the affected verification requirements.
+
+### 7.4 Baseline Independence and Protection
+
+Baseline data and evidence should be stored separately from the state being evaluated whenever practical.
+
+Access controls should prevent the evaluated Agent from modifying protected baseline data and verification evidence.
+
+The protection model must document its assumptions, including the limits of local administrator or equivalent privileged access.
+
+### 7.5 Baseline Trust
+
+APRIV must evaluate baseline provenance, acquisition integrity, completeness, and declared trust assumptions.
+
+A baseline supplied by a user, Agent, adapter, or external system is not automatically trustworthy merely because it was successfully imported.
+
+The baseline's suitability must be evaluated against the requirements of the intended verification operation.
+
+## 8. Verification Model
+
+The verification workflow consists of the following logical stages:
+
+1. **Baseline Acquisition or Selection:** Obtain a baseline or select an existing valid baseline.
+2. **Baseline Validation:** Check baseline provenance, integrity, consistency, and suitability.
+3. **Scope Definition:** Identify the resources and invariants to be checked.
+4. **State Observation:** Independently collect the post-rollback state.
+5. **Evidence Validation:** Evaluate evidence availability, integrity, and relevance.
+6. **Invariant Evaluation:** Compare observed state against the baseline and recovery invariants.
+7. **Result Classification:** Determine whether the result is PASS, DRIFT, or UNKNOWN.
+8. **Report Generation:** Produce a structured report with evidence and limitations.
+
+If the baseline is invalid, evidence is insufficient, or required resources cannot be inspected, APRIV must not produce PASS.
+
+## 9. Verification Results
+
 APRIV defines three primary verification outcomes.
 
-7.1 PASS: Verification Succeeded
-The declared verification scope has been fully checked, all necessary invariants are satisfied, and the available evidence meets the verification requirements.
+### 9.1 PASS
 
-PASS is valid only for the explicitly declared verification scope.
+The declared verification scope has been checked, all required invariants have been satisfied, and the available evidence meets the verification requirements.
 
-7.2 DRIFT: State Deviation
-A confirmed discrepancy exists between the actually observed state and the expected recovery requirements.
+PASS only applies to the explicitly declared scope.
 
-Where possible, the report should identify the affected resources, the relevant invariants, and the evidence supporting the conclusion.
+### 9.2 DRIFT
 
-7.3 UNKNOWN: Cannot Be Determined
+A confirmed difference exists between the observed state and the expected recovery requirements.
+
+The report should identify the affected resource, the relevant invariant, and the supporting evidence whenever possible.
+
+### 9.3 UNKNOWN
+
 APRIV cannot reliably determine whether the recovery requirements have been satisfied.
 
-Possible causes include:
+Possible reasons include:
 
-Baseline missing or invalid.
-Insufficient evidence.
-Resources inaccessible.
-Conflicting observation results.
-Incomplete verification coverage.
-State instability during observation.
-UNKNOWN must never be automatically converted to PASS.
+- Missing or invalid baseline.
+- Insufficient evidence.
+- Inaccessible resources.
+- Conflicting observations.
+- Incomplete verification coverage.
+- Unstable state during observation.
+- Unreliable acquisition consistency.
+- Unverifiable adapter output or provenance.
 
-8. Evidence and Traceability
-Every verification report should provide sufficient information for the user to understand how the verification conclusion was reached.
+UNKNOWN must never be automatically converted into PASS.
 
-The initial report format should include:
+## 10. Evidence and Traceability
 
-Verification identifier.
-Verification time.
-Verification scope.
-Baseline reference.
-Observed resources.
-Evaluated recovery invariants.
-Evidence references.
-Detected discrepancies.
-Final verification result.
-Limitations and unresolved issues.
+Every verification report should provide enough information to understand how its conclusion was reached.
+
+The report format should include:
+
+- Verification identifier.
+- Verification timestamp and window.
+- Verification scope.
+- Baseline reference and provenance.
+- Acquisition method and adapter identity.
+- Observed resources.
+- Evaluated invariants.
+- Evidence references.
+- Detected differences.
+- Final verification result.
+- Limitations and unresolved conditions.
+
 Evidence collection should preserve source information and relevant timestamps.
 
-APRIV should distinguish between two situations: evidence that can prove a discrepancy exists, and evidence that is merely insufficient to draw a conclusion.
+APRIV should distinguish between evidence that proves a difference and evidence that is merely insufficient to establish a conclusion.
 
-9. Security and Reliability Requirements
-9.1 Observation Side Effects
-Some read operations may still produce side effects, such as access logs, metadata changes, message consumption, or API usage changes.
+## 11. Safety and Reliability Requirements
 
-Adapters must record relevant observation behaviors and their potential side effects.
+### 11.1 Observation Side Effects
+
+Some read operations may still produce side effects, such as access logs, metadata changes, message consumption, or API usage.
+
+Adapters must document relevant observation behavior and potential side effects.
 
 The initial implementation should avoid operations that may modify or consume the state being verified.
 
-9.2 Concurrent State Changes
-During the verification process, the actually observed state may change.
+### 11.2 Concurrent State Changes
 
-Where supported by the chosen state domain, the initial implementation should include a basic mechanism for detecting relevant state changes that occur during observation.
+The observed state may change while acquisition or verification is in progress.
 
-9.3 Baseline Trust
-APRIV must record the provenance and trust assumptions of every recovery baseline.
+The implementation should use mechanisms appropriate to the selected state domain to detect or constrain relevant concurrent changes.
 
-A baseline provided solely by the Agent or rollback mechanism under evaluation must not automatically be regarded as trustworthy.
+If state stability cannot be established to the required level, the result must reflect that limitation.
 
-9.4 Verification Limitations
-APRIV can only draw conclusions about its declared verification scope and the evidence actually collected.
+### 11.3 Baseline Trust
 
-If only part of the system state was checked, it cannot be claimed that the entire system has recovered.
+APRIV must document the origin, acquisition method, integrity, and trust assumptions of each baseline.
 
-10. Development and Evaluation for Version 0.1.0
-Version 0.1.0 aims to demonstrate that, in a controlled environment, independent verification of rollback outcomes is technically feasible.
+A baseline supplied solely by the Agent or rollback mechanism under evaluation must not automatically be considered trustworthy.
+
+### 11.4 Adapter Security
+
+Adapters may access sensitive Agent or system state and must therefore be treated as security-relevant components.
+
+The architecture should support:
+
+- Explicit permission declarations.
+- Least-privilege execution where practical.
+- Separation of adapter execution from protected evidence storage.
+- Input and output validation.
+- Version and compatibility identification.
+- Documentation of external dependencies and side effects.
+
+Third-party adapter availability does not imply official endorsement or trust.
+
+### 11.5 Execution Gate Reliability
+
+Where an integration claims to enforce pre-execution baseline acquisition, the enforcement mechanism must be located in a component with actual authority over Agent task execution.
+
+Prompt instructions alone are insufficient.
+
+If the gate cannot verify successful baseline acquisition, it should block the protected task or explicitly report that enforcement was unavailable, according to the configured policy.
+
+### 11.6 Verification Limitations
+
+APRIV can only make claims supported by its declared scope and collected evidence.
+
+It must not claim that an entire system has been restored when only a subset of its state has been inspected.
+
+## 12. Version 0.1.0 Development and Evaluation
+
+Version 0.1.0 aims to demonstrate that independent post-rollback verification is technically feasible in a controlled environment.
 
 The initial prototype should include:
 
-A baseline acquisition or validation mechanism.
-A limited state observation implementation.
-A basic way of expressing recovery invariants.
-State comparison and discrepancy detection.
-PASS, DRIFT, and UNKNOWN result classification.
-Evidence-based verification reports.
-Repeatable test scenarios.
-10.1 Initial Evaluation Scenarios
-Scenario A: Complete Recovery
-Modify a controlled environment, perform a rollback, and then conduct an independent check.
-Expected result: PASS, provided that all necessary checks have been completed and the evidence is valid.
+- A baseline acquisition or validation mechanism for a limited state domain.
+- A limited state observation implementation.
+- A basic representation of recovery invariants.
+- State comparison and difference detection.
+- PASS, DRIFT, and UNKNOWN classification.
+- Evidence-backed verification reports.
+- Reproducible test scenarios.
 
-Scenario B: Incomplete Recovery
-An Agent modifies three files and one database record. The rollback mechanism restores only two of the files, and the remaining modifications persist.
-Expected result: DRIFT, with evidence that locates the residual discrepancies.
+The initial prototype may use a built-in acquisition mechanism. A complete public adapter SDK, universal Agent interface, independent runtime, graphical frontend, and enforceable Agent execution gate are not required for this version.
 
-Scenario C: Insufficient Observation Capability
-The actually observed files appear to have been recovered, but a necessary database resource is inaccessible.
-Expected result: UNKNOWN, because the declared verification scope was not fully checked.
+### 12.1 Initial Evaluation Scenarios
 
-Scenario D: Untrusted Baseline
-The recovery baseline cannot be validated, or its provenance lacks sufficient trustworthiness.
+**Scenario A: Complete Recovery**
+
+A controlled environment is modified, rolled back, and independently inspected.
+
+Expected result: PASS, provided all required checks and evidence are valid.
+
+**Scenario B: Incomplete Recovery**
+
+An Agent modifies three files and a database record. The rollback mechanism restores only two files, leaving the remaining changes in place.
+
+Expected result: DRIFT, with evidence identifying the remaining differences.
+
+**Scenario C: Insufficient Observability**
+
+The observed files appear restored, but a required resource cannot be accessed.
+
+Expected result: UNKNOWN, because the declared verification scope cannot be fully checked.
+
+**Scenario D: Unreliable Baseline**
+
+The baseline cannot be validated, its acquisition consistency is insufficient, or its origin is not adequately trustworthy.
+
 Expected result: UNKNOWN, not PASS.
 
-These scenarios are initial evaluation targets and do not indicate that the related features have already been implemented.
+These scenarios are initial evaluation targets, not claims of existing implementation.
 
-11. Features Not Included in Version 0.1.0
-The following capabilities are not within the required implementation scope of the initial prototype:
+## 13. Out of Scope for Version 0.1.0
 
-Universal support for all Agent frameworks.
-Automatic execution of rollbacks.
-Automatic repair of detected discrepancies.
-Complete verification of Agent long-term memory rollback.
-Cross-Agent state coordination and verification.
-Universal verification of all external APIs and remote services.
-Verification of arbitrary physical-world state.
-Formal proof of complete recovery of an entire system.
-These capabilities may serve as research and development directions for subsequent versions after the initial verification model has been evaluated.
+The following capabilities are not required for the initial prototype:
 
-12. Future Directions
+- Universal support for all Agent frameworks.
+- A complete third-party adapter ecosystem.
+- A universal Agent lifecycle integration.
+- Enforced execution gates across arbitrary Agent hosts.
+- A fully independent long-running runtime.
+- A complete graphical frontend.
+- Automatic rollback execution.
+- Automatic repair of detected differences.
+- Full Agent memory rollback verification.
+- Cross-Agent state coordination and verification.
+- Universal verification of external APIs and remote services.
+- Verification of arbitrary physical-world state.
+- Formal proof of complete system restoration.
+
+These may be considered in later versions after the initial verification model has been evaluated.
+
+## 14. Future Development
+
 Potential future directions include:
 
-Adding more state-domain adapters.
-More robust baseline integrity verification mechanisms.
-Cross-resource consistency verification.
-Agent memory and internal state verification.
-Multi-agent environment support.
-Asynchronous recovery and eventual consistency evaluation.
-More sophisticated concurrency detection and snapshot mechanisms.
-Integration with Agent frameworks and rollback systems.
-Stronger evidence integrity and audit capabilities.
-Future development directions will be determined based on experimental results, technical feasibility, and actual user needs.
+- Additional state-domain adapters.
+- A standardized adapter protocol and development SDK.
+- Standardized Agent invocation interfaces.
+- Integration with Agent frameworks and task lifecycle hooks.
+- Independent runtime and persistent task management.
+- Optional host-enforced execution gates.
+- User interface for workspace, session, and baseline management.
+- Adapter compatibility testing and security review.
+- More advanced baseline integrity mechanisms.
+- Cross-resource consistency verification.
+- Agent memory and internal state verification.
+- Multi-Agent environment support.
+- Asynchronous recovery and eventual-consistency evaluation.
+- More advanced concurrency and snapshot mechanisms.
+- Stronger evidence integrity and audit capabilities.
+- Community-maintained and organization-specific adapters.
 
-13. Project Goals
-APRIV aims to establish an independent, evidence-based method for post-rollback integrity assessment.
+Future development will depend on experimental results, technical feasibility, security evaluation, and actual user requirements.
 
-Version 0.1.0 will focus on validating whether a limited yet complete verification process is feasible.
+## 15. Project Objective
 
-The long-term goal is to extend this verification model into a reusable verification framework suited to increasingly complex Agent environments.
+APRIV aims to establish an independent and evidence-based approach to evaluating post-rollback integrity across heterogeneous Agent environments.
 
-Don’t trust the rollback report — verify the real state.
+Version 0.1.0 will focus on proving the feasibility of a limited but complete verification workflow.
+
+The long-term objective is to extend this model into a reusable and extensible verification framework through standardized interfaces, independent runtime capabilities, and a diverse adapter ecosystem.
+
+> Don't trust the rollback. Verify the state.
