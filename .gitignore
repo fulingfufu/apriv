@@ -29,7 +29,10 @@ MANIFEST
 # PyInstaller
 #   Usually these files are written by a python script from a template
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
-*.manifest
+# PyInstaller emits these next to the built executable.
+# APRIV baseline manifests may also use the .manifest extension, so only build output is ignored.
+build/*.manifest
+dist/*.manifest
 *.spec
 
 # Installer logs

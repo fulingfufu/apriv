@@ -1,181 +1,185 @@
-APRIV
+# APRIV
 
-Agent Post-Rollback Integrity Verifier
+**Agent Post-Rollback Integrity Verifier**
 
-Don't trust the rollback. Verify the state.
+> Don't trust the rollback report. Verify the real state.
 
-APRIV is a project focused on independent verification of system integrity after AI Agent rollback operations.
-
-A rollback operation reporting success does not necessarily mean that the system has truly returned to its expected state. APRIV aims to address this gap by making post-rollback integrity independently verifiable through observable evidence.
+**Status: specification only.** This repository currently contains documents, not an implementation. Nothing here claims working software.
 
 ---
 
-The Problem
+## The problem
 
-AI Agents are increasingly capable of interacting with files, databases, applications, services, and external resources.
+AI Agents modify files, databases, configurations, and external resources while executing tasks. When an Agent makes a mistake, a rollback mechanism may attempt to return the system to an earlier state.
 
-When an Agent makes a mistake, rollback mechanisms may attempt to restore the affected system to an earlier state.
+A rollback that reports success has not necessarily restored everything: modifications may remain, resources may be only partly restored, different resources may be restored inconsistently, and in some cases the result cannot be determined at all.
 
-However, a successful rollback report does not guarantee complete recovery.
+Verification therefore cannot consist of reading the rollback mechanism's own success report. It has to be independent of the component it evaluates, and it has to say what it does not know.
 
-Some changes may remain. Some resources may only be partially restored. Different parts of a system may become inconsistent. In some cases, the actual recovery result may simply be impossible to determine.
+## What APRIV does
 
-How can we know whether a rollback actually worked?
+APRIV evaluates observed post-rollback state against a validated recovery baseline and a set of declared recovery invariants. It does not perform rollbacks, repair state, or replace recovery mechanisms.
 
-This is the question APRIV seeks to address.
+Principles:
 
-What APRIV Aims to Do
+- **Read-only** — verification does not modify the state being verified.
+- **Evidence-based** — every conclusion is supported by traceable evidence.
+- **Fail-closed** — insufficient, conflicting, or stale evidence is never treated as success.
+- **Explicit scope** — every conclusion states what it covered and what it did not.
+- **Verifiable claims** — checked properties, assumed properties, and unestablished properties are kept distinct.
 
-APRIV aims to provide an independent perspective on post-rollback system integrity.
+## Independence has two axes
 
-Its central purpose is to evaluate whether the observed state satisfies predefined recovery requirements, rather than simply trusting the rollback mechanism's own claims.
+Independence is not one property. Every verification declares both levels separately.
 
-APRIV is designed around the following principles:
+Control independence — who decides whether, when, and for how long the verification runs:
 
-- Independence: Verification should not rely exclusively on the Agent or rollback mechanism being evaluated.
-- Read-Only: Verification should not intentionally modify the state being examined.
-- Evidence-Based: Conclusions should be supported by identifiable and traceable evidence.
-- Fail-Closed: Insufficient or unreliable evidence must not be treated as successful verification.
-- Explicit Scope: Verification conclusions must clearly state their boundaries and limitations.
-- Extensibility: The verification concept should be applicable to different types of system state.
+| Level | Meaning |
+|---|---|
+| C0 | Self-reported by the evaluated Agent or rollback component |
+| C1 | Invoked by the Agent; the Agent can skip or abandon it |
+| C2 | Coordinated by the Agent Host through lifecycle hooks |
+| C3 | Triggered and managed outside the evaluated execution authority |
 
-Verification Outcomes
+Isolation-domain independence — where the verifier and evidence live relative to the evaluated system:
 
-APRIV defines three fundamental verification outcomes:
+| Level | Meaning |
+|---|---|
+| I0 | Same process or privilege domain |
+| I1 | Separate process or account, shared host and kernel |
+| I2 | Separate host or security domain, protected store or external anchor |
 
-Result| Meaning
-PASS| All required checks within the declared scope are satisfied.
-DRIFT| A confirmed difference from the expected recovery requirements is detected.
-UNKNOWN| Available evidence is insufficient to reach a reliable conclusion.
+Neither implies the other. C3 with I1 does not resist a host-level adversary, and I2 with C1 is a verification the Agent can still skip. No combined label exists, and the earlier single-axis "L0–L3" labels are withdrawn.
 
-An important principle: UNKNOWN is not PASS.
+## Results
 
-A system must not be declared successfully recovered merely because verification is incomplete or evidence is unavailable.
+| Result | Meaning |
+|---|---|
+| `PASS` | Declared scope checked, required invariants satisfied, evidence and policy requirements met |
+| `DRIFT` | Valid evidence confirms a discrepancy from the declared recovery requirements |
+| `UNKNOWN` | The available evidence cannot establish either outcome |
 
-Project Vision
+`UNKNOWN` is not `PASS`. A system is never declared recovered because verification was incomplete.
 
-APRIV envisions a general approach to post-rollback integrity verification across heterogeneous Agent environments.
+## A result a third party can recompute
 
-Its long-term scope may include:
+APRIV reports are intended to be reproducible offline by someone who trusts neither the Agent nor the rollback mechanism. That requires the question itself to be fixed: manifest schema, path encoding and ordering, treatment of empty directories and symbolic links, ignore rules, hash algorithm and canonical serialization, and how a report references a baseline.
 
-- File systems and databases
-- Application and service state
-- Agent memory and internal state
-- External services and remote resources
-- Multi-Agent environments
-- Other observable state domains
+Those are defined in [docs/MANIFEST.md](docs/MANIFEST.md) for the first supported domain, a workspace file system.
 
-The project aims to make recovery results more transparent, verifiable, and accountable.
+## Relation to existing tools
 
-These are long-term directions, not claims about currently available capabilities.
+Git, ZFS/Btrfs snapshots, AIDE or Tripwire, `rsync --dry-run`, and backup verification systems each address part of this problem: storing history, capturing state, comparing trees, detecting changes, or testing restores.
 
-Documentation
+APRIV is not a file comparison tool. It is an attempt to specify the structured, evidence-based assessment of a recovery claim, including explicit declarations of baseline trust, control and isolation independence, verification scope, and uncertainty. Whether that positioning has practical value is a research question, not a claim in this repository. See [docs/SPEC.md](docs/SPEC.md) §13.
 
-- "English Specification" (docs/SPEC.md)
-- "简体中文规格说明" (docs/SPEC.zh-CN.md)
+## Documentation
 
-Project Status
+- [docs/SPEC.md](docs/SPEC.md) — specification 0.1.0, normative (English)
+- [docs/SPEC.zh-CN.md](docs/SPEC.zh-CN.md) — Chinese translation of the specification, not normative
+- [docs/MANIFEST.md](docs/MANIFEST.md) — workspace file-system domain profile: manifest schema, projection and root hash, implicit invariant set, comparison, report schema, conformance vectors
+- [docs/POLICY.md](docs/POLICY.md) — `policy/0.1`: the acceptance thresholds every PASS is evaluated against
 
-APRIV is currently in its initial specification and research stage.
+The normative documents are English. `SPEC.zh-CN.md` is the only translation; the domain profile and the policy schema are published in English only.
 
-The project is establishing its conceptual foundations and defining the boundaries of independent post-rollback verification.
+## Project status
 
-Its scope and direction will continue to evolve through research, evaluation, and development.
+Specification and research stage. Version 0.1.0 consists of three normative documents: the specification, the policy schema, and the workspace file-system domain profile. The repository does not yet contain an implementation or evaluated results; the next step is a reference implementation that runs the fixtures in `MANIFEST.md` §12.
 
-License
+## License
 
-APRIV is distributed under the GNU General Public License v3.0 (GPL-3.0).
-
-See "LICENSE" (LICENSE) for details.
-
----
-
-APRIV
-
-Agent 回滚后完整性验证器
-
-不要相信回滚报告，要验证真实状态。
-
-APRIV 是一个专注于 AI Agent 回滚后系统完整性独立验证的项目。
-
-回滚操作报告成功，并不意味着系统真的恢复到了预期状态。APRIV 希望解决这一问题，使回滚后的完整性能够通过可观测证据得到独立验证。
+GNU General Public License v3.0. See [LICENSE](LICENSE).
 
 ---
 
-问题背景
+# APRIV
 
-AI Agent 正逐渐具备操作文件、数据库、应用程序、服务以及外部资源的能力。
+**Agent 回滚后完整性验证器**
 
-当 Agent 出现错误时，回滚机制可能尝试将受影响的系统恢复到较早的状态。
+> 不要相信回滚报告，要验证真实状态。
 
-然而，回滚报告成功并不能保证系统已经完整恢复。
+**状态：仅有规格。** 本仓库当前只有文档，没有实现。这里不声称任何可运行的软件。
 
-部分修改可能仍然残留，部分资源可能只得到不完整的恢复，不同系统状态之间也可能出现不一致。在某些情况下，实际恢复结果甚至无法被可靠判断。
+---
 
-我们如何知道一次回滚是否真的成功？
+## 问题背景
 
-这是 APRIV 希望解决的核心问题。
+AI Agent 在执行任务时会修改文件、数据库、配置和外部资源。当 Agent 出错时，回滚机制可能尝试把系统恢复到较早的状态。
 
-APRIV 的目标
+但报告成功的回滚并不等于所有内容都已恢复：修改可能残留，资源可能只被部分恢复，不同资源之间的恢复结果可能不一致，有些情况下结果根本无法判断。
 
-APRIV 旨在为回滚后的系统完整性提供一个独立的评估视角。
+因此验证不能是去读回滚机制自己的成功报告。验证必须独立于它所评估的组件，并且必须说明自己不知道什么。
 
-其核心目标是判断实际观测到的状态是否满足预先定义的恢复要求，而不是简单相信回滚机制自身给出的结论。
+## APRIV 做什么
 
-APRIV 遵循以下核心原则：
+APRIV 依据经过验证的恢复基线，将实际观测到的回滚后状态与一组声明过的恢复不变量进行比对。它不执行回滚、不修复状态，也不替代恢复机制。
 
-- 独立性（Independence）： 验证不应完全依赖被评估的 Agent 或回滚机制。
-- 只读性（Read-Only）： 验证不应主动修改正在被检查的状态。
-- 基于证据（Evidence-Based）： 验证结论应当有可识别、可追溯的证据支持。
-- 失败关闭（Fail-Closed）： 证据不足或不可靠时，不得将其视为验证成功。
-- 明确范围（Explicit Scope）： 验证结论必须清楚说明自身的适用范围和局限。
-- 可扩展性（Extensibility）： 验证理念应能够适用于不同类型的系统状态。
+原则：
 
-验证结果
+- **只读** —— 验证不修改被验证的状态。
+- **基于证据** —— 每个结论都有可追溯的证据支持。
+- **失败关闭** —— 证据不足、相互冲突或过期时，绝不视为成功。
+- **明确范围** —— 每个结论都说明自己检查了什么、没检查什么。
+- **可验证的主张** —— 已检查的属性、假设的属性和无法建立的属性，三者必须分开表达。
 
-APRIV 定义了三种基本验证结果：
+## 独立性有两条轴
 
-结果| 含义
-PASS| 声明范围内的所有必要检查均已满足。
-DRIFT| 检测到与预期恢复要求之间已经确认的差异。
-UNKNOWN| 现有证据不足以得出可靠结论。
+独立性不是单一属性。每次验证必须分别声明两条轴的级别。
 
-一个重要原则：UNKNOWN 不等于 PASS。
+控制独立性 —— 由谁决定验证是否执行、何时执行、持续多久：
 
-不能仅仅因为验证不完整或缺少证据，就宣称系统已经成功恢复。
+| 级别 | 含义 |
+|---|---|
+| C0 | 由被评估的 Agent 或回滚组件自我报告 |
+| C1 | 由 Agent 调用；Agent 可以跳过或中途放弃 |
+| C2 | 由 Agent Host 通过生命周期钩子协调 |
+| C3 | 由被评估执行权限之外的方触发并管理 |
 
-项目愿景
+隔离域独立性 —— 验证器与证据相对于被评估系统位于何处：
 
-APRIV 希望建立一种适用于异构 Agent 环境的通用回滚后完整性验证理念。
+| 级别 | 含义 |
+|---|---|
+| I0 | 同进程或同权限域 |
+| I1 | 独立进程或账户，共享主机与内核 |
+| I2 | 独立主机或安全域，受保护存储或外部锚定 |
 
-长期研究范围可能包括：
+两条轴互不蕴含。C3 配 I1，仍挡不住主机级对手；I2 配 C1，仍是一个 Agent 可以跳过的验证。不存在合并标签，早期使用的单轴「L0–L3」已撤回。
 
-- 文件系统与数据库
-- 应用程序及服务状态
-- Agent 记忆与内部状态
-- 外部服务与远程资源
-- 多 Agent 环境
-- 其他可观测的状态域
+## 验证结果
 
-项目希望让恢复结果更加透明、可验证、可追溯。
+| 结果 | 含义 |
+|---|---|
+| `PASS` | 声明范围已检查完毕，必要不变量全部满足，证据与策略要求均达标 |
+| `DRIFT` | 有效证据确认了与声明恢复要求之间的差异 |
+| `UNKNOWN` | 现有证据无法确立任何一种结果 |
 
-以上属于长期发展方向，并不代表这些能力目前已经实现。
+`UNKNOWN` 不等于 `PASS`。绝不因为验证不完整就宣称系统已经恢复。
 
-项目文档
+## 一个第三方可以复算的结果
 
-- "English Specification" (docs/SPEC.md)
-- "简体中文规格说明" (docs/SPEC.zh-CN.md)
+APRIV 的报告意在让一个既不信任 Agent 也不信任回滚机制的人离线复现。这要求问题本身被钉死：Manifest Schema、路径编码与排序、空目录与符号链接的处理、忽略规则、哈希算法与规范化序列化，以及报告如何引用基线。
 
-项目状态
+这些东西在 [docs/MANIFEST.md](docs/MANIFEST.md) 中针对第一个受支持的状态域（工作区文件系统）做了定义。
 
-APRIV 目前处于初始规格定义与研究阶段。
+## 与现有工具的关系
 
-项目正在建立概念基础，并明确回滚后独立完整性验证的边界。
+Git、ZFS/Btrfs 快照、AIDE 或 Tripwire、`rsync --dry-run`、备份恢复验证系统，各自解决了这个问题的一部分：存历史、抓状态、比目录树、查改动、测恢复。
 
-后续方向将通过研究、评估和开发逐步完善。
+APRIV 不是文件比较工具。它试图规定的是：对外部提出的一个恢复声明，做结构化、基于证据的评估，并显式声明基线可信度、控制与隔离独立性、验证范围和不确定性。这个定位是否有实用价值属于研究问题，不是本仓库的主张。见 [docs/SPEC.md](docs/SPEC.md) 第 13 节。
 
-许可证
+## 项目文档
 
-APRIV 使用 GNU General Public License v3.0（GPL-3.0）许可证发布。
+- [docs/SPEC.md](docs/SPEC.md) —— 0.1.0 规格，规范版本（英文）
+- [docs/SPEC.zh-CN.md](docs/SPEC.zh-CN.md) —— 规格的中文译本，非规范版本
+- [docs/MANIFEST.md](docs/MANIFEST.md) —— 工作区文件系统域规定：清单 Schema、投影与根哈希、隐式不变量集合、比对、报告 Schema、一致性向量
+- [docs/POLICY.md](docs/POLICY.md) —— `policy/0.1`：每次 PASS 所依据的接受门槛
 
-详情请参阅 "LICENSE" (LICENSE)。
+规范文档以英文为准。只有规格提供了中文译本；域规定与策略 Schema 仅以英文发布。
+
+## 项目状态
+
+规格设计与研究阶段。0.1.0 由三份规范文档组成：规格、策略 Schema、工作区文件系统域规定。本仓库尚无实现，也没有评估结果；下一步是写出参考实现，跑通 `MANIFEST.md` 第 12 节的 fixture。
+
+## 许可证
+
+GNU General Public License v3.0。详情见 [LICENSE](LICENSE)。

@@ -3,7 +3,9 @@
 **Specification Version:** 0.1.0  
 **Document Status:** Draft  
 **Project Stage:** Specification and Research  
-**Implementation Status:** Not yet implemented
+**Implementation Status:** Not yet implemented  
+**Normative Language:** English is normative; `SPEC.zh-CN.md` is a translation.  
+**Defined Terms:** Section 1.1  
 
 > “Don’t trust the rollback report — verify the real state.”
 
@@ -16,6 +18,24 @@ APRIV does not perform rollback operations, repair damaged state, or replace exi
 The core goal of APRIV is to make rollback outcomes independently verifiable rather than relying solely on the success report issued by the rollback mechanism itself.
 
 This document distinguishes the long-term project vision from the specific requirements and evaluation targets of version 0.1.0. Features and scenarios described as targets are not claims of existing implementation.
+
+### 1.1 Terms Used in This Specification
+
+Three words recur throughout this document and are not interchangeable here.
+
+| Term | Meaning in this specification |
+|---|---|
+| Rollback | The operation that attempts to return a system to an earlier state. |
+| Restore / restoration | The act of writing earlier state back. A rollback mechanism performs restoration. |
+| Recovery | The resulting state of the system after a rollback, together with whatever repair has occurred, assessed against recovery requirements. |
+| Recovery point | The state a rollback claims to return to. A baseline is evidence about a recovery point; it is not the recovery point itself. |
+| Discrepancy | A confirmed mismatch between observed state and a required recovery invariant. Reported as DRIFT. |
+
+Two phrasing rules follow from these definitions:
+
+- "The rollback succeeded" means only that the rollback mechanism reported success. It never means that recovery has been verified.
+- A verification classifies recovery, not the rollback operation. PASS is a statement about observed state within a declared scope, not a statement about the competence of any recovery component.
+- Translations must preserve this distinction. Where a translation lacks two words for these senses, it must declare the term it uses for the write-back action and must not use that term for the resulting state.
 
 ## 2. Problem Statement
 
@@ -67,7 +87,7 @@ The initial evaluation targets include:
 - Comparing the observed state against the baseline and recovery invariants.
 - Identifying confirmed state discrepancies.
 - Distinguishing confirmed discrepancies from cases where no reliable conclusion can be drawn.
-- Declaring the verification scope and independence level.
+- Declaring the verification scope, the invariant set applied, the control independence level, the isolation-domain level, and the cited policy instance.
 - Generating a structured verification report with supporting evidence and limitations.
 
 A workspace file-system adapter is a proposed first experimental domain. Its purpose is to exercise the verification model, evidence format, and result classification in a controlled environment. A basic file comparison implementation alone is not considered the project's long-term technical contribution.
@@ -82,13 +102,15 @@ Version 0.1.0 does not aim to support all Agents, rollback mechanisms, databases
 
 APRIV should not rely exclusively on the Agent or rollback mechanism being evaluated to control verification, supply evidence, or determine the result.
 
-Independence is not a binary property. Each verification must declare its actual independence level and relevant trust boundaries. See Section 6.
+Independence is not a binary property and is not a single scale. Each verification must separately declare its control independence level (C) and its isolation-domain level (I). These are different properties: a verification can be triggered from outside the evaluated system and still share a kernel with it, or run on a separate host while being triggered by the Agent it evaluates. See Section 6.
 
 ### 4.2 Read-Only Verification
 
-APRIV should not actively modify the business state being verified.
+APRIV must not modify the business state being verified. Business state means the resources declared in the verification scope.
 
-If observation operations inevitably produce side effects, adapters must describe and record relevant behavior and potential side effects. The initial implementation should avoid operations that may modify or consume the state being verified.
+Manifests, evidence, reports, and policy instances may be written to APRIV-managed storage outside the declared scope. Those writes are not modifications of business state only if the storage is excluded from the scanned root (`MANIFEST.md` §7). If that exclusion cannot be established, PASS is not permitted.
+
+If observation operations inevitably produce side effects, adapters must describe and record them. The initial implementation should avoid operations that may modify or consume the state being verified.
 
 ### 4.3 Evidence-Based
 
@@ -147,6 +169,8 @@ Examples include:
 
 Not all recovery invariants require byte-for-byte equality.
 
+A domain profile may define a default invariant set that applies when no explicit invariant list is supplied; the workspace file-system profile defines such a set (`MANIFEST.md` §9). Explicit invariants take precedence over the default for the resources they name. A report must state which set was applied and whether an explicit invariant narrowed it. A domain profile that cannot express explicit invariants must report that limitation rather than invent a syntax.
+
 ### 5.4 Observed State
 
 The observed state is the state independently collected by APRIV after the rollback operation has completed.
@@ -172,7 +196,7 @@ Evidence should be traceable to its source, collection time, collection method, 
 
 The verification scope defines the resources, conditions, and boundaries covered by a verification.
 
-It must identify relevant resources and disclose excluded, unsupported, or inaccessible parts.
+It must identify relevant resources and disclose excluded, unsupported, or inaccessible parts. A scope may be expressed as a domain-default whole-tree scope; where it is, the report must say so and the coverage claim is limited to that tree plus declared exclusions. A scope expressed as an explicit resource list must name each resource.
 
 ### 5.7 Trust Boundary
 
@@ -229,6 +253,23 @@ The initial threat model considers at least the following conditions:
 9. **Host-level compromise:** The operating system, kernel, hypervisor, or infrastructure controlling both the evaluated system and verifier is compromised.
 10. **Coverage gaps:** Required resources cannot be observed, or the declared scope does not include all relevant state.
 
+What version 0.1.0 actually addresses is narrower than this list, and a report must not imply otherwise:
+
+| Threat | Addressed in 0.1.0 | Residual |
+|---|---|---|
+| 1 Incomplete recovery | Tree comparison against the baseline (`MANIFEST.md` §10) | Correct only within the declared scope |
+| 2 Rollback misreports success | Independent capture and comparison, conditional on the C and I levels | C0 and C1 results cannot distinguish a skipped verification from a completed one |
+| 3 Baseline tampering | `root_hash` plus a protected expected value (`MANIFEST.md` §8) | An unprotected reference cannot establish integrity |
+| 4 Baseline misrepresentation | `recovery_point_id` accepted by the cited policy | The policy may accept the wrong point |
+| 5 Evidence tampering | `manifest_digest`; no signature scheme exists in 0.1.0 | An unsigned report cannot prove its own integrity |
+| 6 Observation interference | Quiescence declaration and change-during-hash detection | Time-based detection is not proof |
+| 7 Privilege overlap | Declared I level and evidence-store exclusion | I1 shares the kernel |
+| 8 Adapter dishonesty | Adapter declarations and schema validation | Not solvable within 0.1.0 |
+| 9 Host-level compromise | Not addressed (Section 6.5) | Explicitly out of scope |
+| 10 Coverage gaps | Scope declaration and gap classification | Gaps within `max_coverage_gaps` still permit PASS |
+
+Threats 8 and 9 are not mitigated in version 0.1.0. A report that does not disclose this is non-conformant.
+
 ### 6.5 Out-of-Scope Adversaries and Limitations
 
 Version 0.1.0 does not claim protection against a fully compromised operating system kernel, hypervisor, firmware, or physical host.
@@ -237,31 +278,83 @@ A verifier running on the same compromised host may be deceived even if it uses 
 
 APRIV must disclose when its assumptions do not cover these threats. It must not describe process separation or a separate user account as proof of complete independence.
 
-### 6.6 Independence Levels
+### 6.6 Independence Has Two Axes
 
-APRIV defines the following preliminary independence levels as a descriptive capability model. They are not security certifications, and a higher level does not automatically guarantee trustworthy results.
+Independence is not one property. It combines two properties that do not imply each other:
+
+- **Control independence:** which party decides whether, when, on which scope, and for how long a verification runs, and whether the evaluated party can suppress, redirect, delay, or substitute it.
+- **Isolation-domain independence:** where the verifier, its evidence store, and its integrity references live relative to the evaluated system, and which failure domains they share.
+
+An externally triggered verifier may still share a kernel with the evaluated system. A verifier on a separate host may still be triggered by the Agent it evaluates. Every report must therefore declare both levels separately. A single combined "independence level" must not be used as shorthand for both.
+
+The C and I levels are arrangements, not a total order. Declaring C3 does not establish that C2's conditions were evaluated or satisfied, and declaring I2 establishes nothing about who controlled the verification. Only each level's description is binding, not its position in the numbering.
+
+### 6.7 Control Independence Levels (C)
 
 | Level | Description | Typical limitation |
 |---|---|---|
-| **L0 — Self-Reported** | The evaluated Agent or rollback component supplies its own status or evidence. | No independent observation is established. |
-| **L1 — Agent-Invoked** | The Agent explicitly invokes APRIV, but the Agent or its runtime may control invocation timing and continuation. | Invocation does not establish a mandatory execution gate or prevent interference. |
-| **L2 — Host-Integrated** | The Agent Host or runtime invokes or coordinates APRIV through lifecycle hooks or controlled execution interfaces. | The Host may still share privileges, storage, or failure domains with the evaluated system. |
-| **L3 — Out-of-Band Verifier** | APRIV operates as a separately controlled process or service with separately managed identity and protected evidence storage. | Shared kernel, hypervisor, infrastructure, or baseline-provider compromise may remain possible. |
+| **C0 — Self-Reported** | The evaluated Agent or rollback mechanism supplies its own result or evidence; no independent trigger exists. | Nothing outside the evaluated party controls the verification. |
+| **C1 — Agent-Invoked** | The Agent invokes APRIV, but the Agent or its runtime controls when invocation happens and whether the process continues. | Invocation is voluntary. At C1, a skipped, delayed, or abandoned verification cannot be distinguished from a completed one by inspection of the result alone. |
+| **C2 — Host-Coordinated** | The Agent Host or runtime triggers APRIV through lifecycle hooks or a controlled execution interface, and the evaluated Agent cannot cancel or redirect it. | The Host may share privilege, storage, or failure domains with the evaluated system; that is governed by the I level, not this one. |
+| **C3 — Externally Controlled** | A party outside the evaluated execution authority triggers and manages the verification, independently of the Agent host that runs the task. | The external controller itself must be trusted for availability and correctness. |
 
-The level describes the integration and control arrangement for a specific verification. It does not measure every aspect of baseline trust, evidence quality, or coverage.
+Rules:
 
-Every verification report must declare:
+- A verification may declare only the highest level whose description is fully satisfied.
+- If the evaluated Agent, its tool layer, or the rollback mechanism can skip, cancel, redirect, or substitute the verification, the report must not claim C2 or above.
+- If the party that triggered the verification cannot be identified, the control level is UNKNOWN.
+- The C level concerns who triggers verification. It does not establish that observations are trustworthy; that depends on the I level and on baseline trust (Section 7).
 
-- The claimed independence level.
-- The components and identities controlling invocation and execution.
-- Whether the verifier has a separate process, account, host, or security domain.
-- Whether the Agent or rollback mechanism can write to baseline, evidence, or report storage.
-- Relevant shared failure domains.
+### 6.8 Isolation-Domain Levels (I)
+
+| Level | Description | Typical limitation |
+|---|---|---|
+| **I0 — Shared Process or Privilege Domain** | The verifier runs inside, or with the same privilege and filesystem access as, the evaluated object. | The evaluated party can alter evidence, force a result, or disable the verifier. |
+| **I1 — Separate Process or Identity, Shared Host** | The verifier and its store use a separate process or account but share the host and kernel. | A host-level or kernel-level adversary can defeat this arrangement entirely (Section 6.5). It must not be described as protection against that adversary. |
+| **I2 — Separate Host or Security Domain** | The verifier and its protected evidence storage are isolated from the evaluated object at host, security-domain, or externally anchored level. | The baseline source, the anchoring service, and the external controller remain trust assumptions that must be declared. |
+
+Rules:
+
+- I1 must never be presented as protection against a privileged host-level adversary.
+- I2 requires both: the evaluated party has no write path to baseline, evidence, or report storage, and at least one of — integrity references protected inside the separate domain, or integrity references anchored outside it.
+- A verifier sharing the evaluated party's privilege domain cannot declare I2, regardless of where its integrity references are anchored.
+- Isolation says nothing about control independence. I2 combined with C1 is still a verification the Agent can skip.
+- If the actual arrangement cannot be determined, the isolation level is UNKNOWN.
+
+### 6.9 Required Declarations
+
+Every verification report must declare, as separate fields:
+
+- Control independence level (C), or UNKNOWN.
+- Isolation-domain level (I), or UNKNOWN.
+- The component and identity that triggered the verification.
+- Whether the evaluated Agent, its tool layer, or the rollback mechanism can write to baseline, evidence, or report storage.
+- Shared failure domains among verifier, evidence store, baseline source, and evaluated system.
+- The time source of every timestamp, and whether that source lies inside the evaluated trust boundary (Section 11.1).
+- The verification policy identifier and the party that defined it, with that party's relationship to the evaluated entities (Section 6.10).
 - Known limitations and unverified assumptions.
 
-If the actual arrangement does not satisfy the description of a level, the report must declare a lower applicable level or UNKNOWN where the level cannot be established.
+No combined C+I label may be invented. The single-axis "L0–L3" labels used in earlier revisions of this document are withdrawn and are not part of this specification.
 
-### 6.7 Execution Gating
+### 6.10 Verification Policy Provenance
+
+A verification is always evaluated against a policy, whether or not the policy is written down. The policy determines which baseline trust dimensions are mandatory, which C and I levels are acceptable, which coverage gaps are tolerable, and what evidence counts as sufficient.
+
+PASS means that the declared policy was satisfied. It does not mean that the policy was defined by anyone outside the arrangement under evaluation.
+
+The report must declare:
+
+- The policy identifier and version, or that the policy was implicit.
+- The party that defined the policy.
+- That party's relationship to the Agent, the rollback mechanism, the Agent Host, and the evidence store.
+- Whether any evaluated party could modify the policy during the task or during the verification.
+- The resulting limitation on the conclusion.
+
+A policy defined solely by the evaluated party remains usable for self-assessment, but must be reported as such and must not be presented as third-party assurance.
+
+A policy must be an instance of the schema in [POLICY.md](POLICY.md). Every report must cite the policy instance, its digest, and the specific fields the conclusion depends on; a result citing none cannot claim PASS. Where the policy leaves a field unset, the schema default applies, and an implementation must not substitute its own threshold.
+
+### 6.11 Execution Gating
 
 An instruction in a system prompt asking an Agent to invoke APRIV does not constitute an enforceable execution gate.
 
@@ -291,6 +384,13 @@ Baseline trust should be evaluated across at least these dimensions:
 
 The required dimensions and acceptance criteria may vary by state domain, but the report must identify which dimensions were evaluated and which were not.
 
+Two dimensions have explicit establishment conditions in version 0.1.0:
+
+- **Relevance** is established only when the baseline declares a `recovery_point_id` that the cited policy accepts for this verification.
+- **Freshness** is established only when the baseline capture time falls inside the window declared by the policy; freshness is a policy property, not an adapter property.
+
+A dimension without an establishment condition in this version must be reported as not evaluated, and its absence must prevent PASS.
+
 ### 7.3 Baseline Protection Mechanisms
 
 Possible mechanisms include:
@@ -312,7 +412,7 @@ No single mechanism should be described as solving the entire baseline trust pro
 
 If a baseline property required by the verification policy cannot be established, APRIV must not output PASS.
 
-The result should be UNKNOWN unless independent, valid evidence is sufficient to establish a confirmed discrepancy under the declared policy.
+The result must be UNKNOWN. A confirmed discrepancy may not be reported against a baseline whose required trust properties are unestablished: such a baseline can show that two observations differ, but not that the difference is a deviation from the intended recovery point. Reporting DRIFT there would present an unreliable reference as a trustworthy one.
 
 A baseline supplied solely by the Agent or rollback mechanism under evaluation must not automatically be considered trustworthy.
 
@@ -378,12 +478,12 @@ This does not imply survival after operating-system shutdown, process terminatio
 The initial verification process includes:
 
 1. **Baseline Acquisition:** Obtain a baseline and evaluate its required trust properties.
-2. **Scope Definition:** Determine the resources and recovery invariants to be checked.
-3. **Independence Assessment:** Determine and record the applicable independence level and trust boundaries.
+2. **Scope and Invariant Definition:** Determine the resources to be checked and whether the domain-default invariant set or an explicit list applies (Section 5.3).
+3. **Independence Assessment:** Determine and record the control independence level (C), the isolation-domain level (I), the provenance of the verification policy, and the relevant trust boundaries.
 4. **State Observation:** Independently collect the post-rollback state.
 5. **Evidence Validation:** Check evidence availability, integrity, completeness, freshness, and relevance.
 6. **Invariant Evaluation:** Evaluate the observed state against the baseline and recovery invariants.
-7. **Result Classification:** Determine whether the result is PASS, DRIFT, or UNKNOWN.
+7. **Result Classification:** Evaluate the cited policy fields and classify the result as PASS, DRIFT, or UNKNOWN, recording a machine-readable reason.
 8. **Report Generation:** Generate a structured report containing evidence, trust assumptions, independence declarations, and limitations.
 
 If the baseline is invalid, evidence is insufficient, a necessary resource cannot be inspected, or required independence conditions are not met, APRIV must not output PASS.
@@ -394,9 +494,9 @@ APRIV defines three primary verification outcomes.
 
 ### 10.1 PASS — Verification Succeeded
 
-The declared verification scope has been checked, all required invariants are satisfied, and the evidence meets the declared verification policy.
+The declared verification scope has been checked, the applied invariant set is satisfied, and the evidence meets the cited policy instance.
 
-PASS is valid only for the explicitly declared scope, baseline trust policy, and independence assumptions.
+PASS is valid only for the explicitly declared scope, the cited policy instance and digest, the baseline trust dimensions the policy requires, the declared control independence level, the declared isolation-domain level, and any limitation on the provenance of the policy. A PASS that names none of the policy fields it relies on is not a conformant PASS.
 
 ### 10.2 DRIFT — Confirmed Recovery Discrepancy
 
@@ -434,10 +534,15 @@ The report format should include at least:
 - APRIV and adapter versions.
 - Verification start and end times.
 - Verification scope and coverage.
-- Baseline identifier, provenance, capture time, and trust assessment.
+- Baseline identifier, recovery-point identifier, provenance, capture time, and trust assessment for each evaluated dimension.
+- How the baseline integrity reference is protected (`MANIFEST.md` §8).
 - Observed resources and collection methods.
 - Evaluated recovery invariants.
-- Independence level and relevant trust boundaries.
+- Control independence level (C) and the party and identity that triggered the verification.
+- Isolation-domain level (I), shared failure domains, and whether the evaluated party has a write path to baseline, evidence, or report storage.
+- Verification policy identifier, version, digest, author, the author's relationship to the evaluated entities, and the specific policy fields the conclusion depends on.
+- The invariant set applied: domain default, explicit list, or both, with the precedence actually used.
+- The time source of every timestamp, and whether that source lies inside the evaluated trust boundary.
 - Observer identity and permission scope, without exposing secret credentials.
 - Evidence references and integrity metadata.
 - Detected discrepancies.
@@ -447,6 +552,39 @@ The report format should include at least:
 Reports should distinguish evidence that confirms a discrepancy from evidence that is merely insufficient to draw a conclusion.
 
 Evidence storage should be protected according to the declared threat model. Where feasible, reports should include cryptographic references that allow later integrity checks. A report's own hash or signature does not prove that the original observations were complete or correct.
+
+### 11.1 Report Time Source
+
+Every report must declare the source of its timestamps.
+
+The time source must be recorded as a structured object with four fields: `kind` (`external` or `local`), `identity`, `resolution`, and `deviation`. A record that states only the kind does not satisfy this requirement.
+
+A timestamp taken inside the same trust boundary as the evaluated system cannot establish ordering between an evaluation-relevant event, such as the completion of a rollback, and a verification step; a party able to change that system's clock can also change what the report shows. Where no source outside the evaluated boundary is available, the report must state that timing is not independently established, and any conclusion that depends on ordering must be limited accordingly.
+
+### 11.2 Independent Recomputability
+
+A report must let a third party who trusts neither the Agent nor the rollback mechanism reproduce the same result offline, without access to the evaluated system.
+
+This requires the procedure to be deterministic and specified, not merely described. For each supported state domain, the specification must fix at least:
+
+- The manifest field set and its schema version.
+- Path encoding, normalization, and sort order.
+- Treatment of regular files, directories, empty directories, and unsupported special files.
+- Symbolic-link comparison rules, including whether link targets are compared and whether links are followed.
+- Ignore and exclusion rules, and the scope in which they apply.
+- The hash algorithm and the byte-level serialization of every hashed input.
+- How a report references a baseline, and how that reference is checked.
+- The exact bytes hashed for each digest: canonical re-serialization, never the on-disk byte layout.
+- The permitted hash algorithms; version 0.1.0 permits `sha256` only, and any other value must make the manifest invalid rather than yield a permanent UNKNOWN.
+- The handling of a manifest missing required fields: rejected, never completed by inference.
+
+The file-system domain profile is defined in [MANIFEST.md](MANIFEST.md). An implementation that deviates from it must declare the deviation in its report and cannot claim conformance.
+
+### 11.3 Conformance
+
+Conformance is defined as: two independent implementations following this specification, the domain profile, and the policy schema, given the same baseline, observed state, policy instance, and inputs, produce the same classification, the same result reason, and the same reported discrepancies. Version 0.1.0 provides fixtures and required results that make this testable; it does not itself demonstrate cross-implementation agreement, which remains an evaluation target.
+
+APRIV should maintain conformance vectors: input fixtures with their required results, including the boundary cases on which implementations commonly disagree — empty directories, symbolic links, path normalization, case sensitivity, and ignored files. The version 0.1.0 conformance set should at minimum cover Scenarios A to F in Section 14.1.
 
 ## 12. Security and Reliability Requirements
 
@@ -512,7 +650,8 @@ The initial prototype evaluation should include:
 - A basic way of expressing recovery invariants.
 - State comparison and discrepancy detection.
 - PASS, DRIFT, and UNKNOWN classification.
-- A report that records scope, baseline trust assumptions, independence level, evidence, and limitations.
+- A report that records scope, baseline trust assumptions, control and isolation levels, policy provenance, evidence, and limitations.
+- A manifest format and a documented recomputation procedure sufficient for offline reproduction by a third party (Section 11.2).
 - Repeatable test scenarios.
 
 ### 14.1 Initial Evaluation Scenarios
@@ -521,7 +660,7 @@ The initial prototype evaluation should include:
 
 Modify a controlled workspace, perform a rollback, and conduct an independent check.
 
-Expected result: PASS only if all required checks are complete and the baseline, evidence, and independence requirements are satisfied.
+Expected result: PASS only if all required checks are complete and the baseline, evidence, control independence, and isolation requirements are satisfied.
 
 **Scenario B — Incomplete Recovery**
 
@@ -541,11 +680,19 @@ The baseline is missing, altered, lacks required provenance, or cannot satisfy t
 
 Expected result: UNKNOWN, not PASS.
 
-**Scenario E — Baseline Tampering Attempt**
+**Scenario E1 — Tampering Write Is Refused**
 
-Attempt to modify baseline or evidence material using the evaluated Agent's available permissions.
+Attempt to modify baseline or evidence material using the evaluated Agent's available permissions, in a deployment where the protection mechanism is expected to block the write.
 
-Expected result: The protection mechanism should prevent or detect the modification within its declared threat model. If integrity cannot be established, the result must not be PASS.
+Expected result: The write is refused and the refusal is recorded. A later verification may be PASS only if baseline integrity is still established by evidence collected after the attempt.
+
+**Scenario E2 — Tampering Write Succeeds but Is Detected**
+
+Attempt to modify baseline or evidence material in a deployment where the protection mechanism cannot prevent the write but must detect it.
+
+Expected result: The integrity check fails against the protected reference, for example a mismatch against a signed manifest root. The result must not be PASS. It is UNKNOWN unless valid evidence also establishes a confirmed discrepancy.
+
+Prevention and detection are distinct properties. An implementation must declare which one it provides for each protected asset, and must not report E1's outcome when only E2 is implemented.
 
 **Scenario F — Concurrent Modification**
 
@@ -553,7 +700,7 @@ Modify a resource while observation is in progress.
 
 Expected result: UNKNOWN when the implementation cannot establish a sufficiently consistent observation under its declared policy.
 
-These are evaluation targets and do not indicate that the related features have already been implemented.
+Fixtures with input trees, steps, harness assumptions, and required results are defined in [MANIFEST.md](MANIFEST.md) §12, together with their mapping to these scenarios. Scenarios E and F have no fixtures in this version; that gap must be stated in every report until they exist. These are evaluation targets and do not indicate that the related features have already been implemented.
 
 ### 14.2 Performance Evaluation
 
@@ -578,7 +725,7 @@ The initial version should establish reproducible measurements before setting pe
 
 The first adapter should explicitly define supported file types and metadata.
 
-A possible initial scope includes relative paths, entry types, file sizes, regular-file content hashes, directories including empty directories, and symbolic-link target strings without following links.
+The initial profile must cover at least relative paths, entry types, file sizes, regular-file content hashes, directories including empty directories, and symbolic-link target strings without following links.
 
 Unsupported special files, inaccessible paths, unstable observations, or unsupported metadata must be reported rather than silently ignored. Permissions, ownership, ACLs, extended attributes, hard links, and other metadata may remain outside the initial scope if clearly declared.
 
@@ -612,6 +759,8 @@ Potential future directions include:
 - Asynchronous recovery and eventual-consistency evaluation.
 - Stronger concurrency detection and snapshot mechanisms.
 - Integration with Agent Hosts and rollback systems.
+- Verification policy provenance and governance mechanisms.
+- Conformance vectors and cross-implementation interoperability testing.
 - More comprehensive performance and security evaluations.
 
 Future development will be determined by experimental results, technical feasibility, and actual user needs.
