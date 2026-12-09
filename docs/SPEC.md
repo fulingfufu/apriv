@@ -635,8 +635,6 @@ APRIV should be evaluated against existing tools and research that address adjac
 
 The key distinction APRIV seeks to investigate is not file comparison by itself. It is the structured, evidence-based assessment of a recovery claim made by an external Agent or rollback mechanism, including explicit declarations of baseline trust, independence, scope, and uncertainty.
 
-The novelty and practical value of this positioning remain research questions and must be tested through a documented review of related tools and academic work.
-
 ## 14. Development and Evaluation for Version 0.1.0
 
 Version 0.1.0 aims to evaluate whether a limited but complete post-rollback verification workflow can be implemented in a controlled environment.
