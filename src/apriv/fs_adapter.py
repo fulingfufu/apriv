@@ -28,25 +28,6 @@ def utc_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _stat_signature(value: os.stat_result) -> tuple[int, int, int, int, int, int]:
-    return (
-        value.st_dev,
-        value.st_ino,
-        value.st_mode,
-        value.st_size,
-        value.st_mtime_ns,
-        value.st_ctime_ns,
-    )
-
-
-def _obs_for_error(exc: OSError) -> str:
-    if isinstance(exc, PermissionError):
-        return "denied"
-    if isinstance(exc, FileNotFoundError):
-        return "vanished"
-    return "io_error"
-
-
 def _detail(exc: BaseException) -> str:
     winerror = getattr(exc, "winerror", None)
     suffix = f" (winerror={winerror})" if winerror is not None else ""
@@ -197,25 +178,7 @@ def _count_ignored_descendants(path: Path) -> int:
 
 
 class _UnstableFile(Exception):
-    pass
-
-
-def _hash_regular_file(path: Path, before: os.stat_result) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        opened = os.fstat(stream.fileno())
-        if _stat_signature(opened) != _stat_signature(before):
-            raise _UnstableFile("file changed or was replaced before it could be read")
-        while True:
-            chunk = stream.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-        finished = os.fstat(stream.fileno())
-    closed = os.lstat(path)
-    if _stat_signature(finished) != _stat_signature(before) or _stat_signature(closed) != _stat_signature(before):
-        raise _UnstableFile("file changed while it was being read")
-    return "sha256:" + digest.hexdigest()
+    """The content of a verified object could not be shown to be one stable state."""
 
 
 # The scan machinery lives further down, after the handle helpers it depends on.
@@ -309,6 +272,11 @@ def _kernel() -> Any:
             ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
         ]
         library.DeviceIoControl.restype = ctypes.c_int
+        library.ReadFile.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+        ]
+        library.ReadFile.restype = ctypes.c_int
         _kernel32 = library
     return _kernel32
 
@@ -589,6 +557,7 @@ def _assert_root_identity(context: RootContext) -> None:
 _FILE_ID_EXTD_DIRECTORY_INFO_CLASS = 0x13
 _FILE_ID_EXTD_DIRECTORY_RESTART_INFO_CLASS = 0x14
 _FILE_BASIC_INFO_CLASS = 0
+_FILE_STANDARD_INFO_CLASS = 1
 _ENUM_BUFFER_SIZE = 64 * 1024
 _REPARSE_BUFFER_SIZE = 16 * 1024
 _ERROR_NO_MORE_FILES = 18
@@ -596,6 +565,8 @@ _ERROR_ACCESS_DENIED = 5
 _ERROR_SHARING_VIOLATION = 32
 _ERROR_FILE_NOT_FOUND = 2
 _ERROR_PATH_NOT_FOUND = 3
+_ERROR_HANDLE_EOF = 38
+_READ_CHUNK = 1024 * 1024
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 _IO_REPARSE_TAG_SYMLINK = 0xA000000C
 _FSCTL_GET_REPARSE_POINT = 0x000900A8
@@ -646,6 +617,22 @@ class _FileBasicInfo(ctypes.Structure):
         ("LastWriteTime", ctypes.c_int64),
         ("ChangeTime", ctypes.c_int64),
         ("FileAttributes", ctypes.c_uint32),
+    ]
+
+
+class _FileStandardInfo(ctypes.Structure):
+    """FILE_STANDARD_INFO: the end of file is read from the handle that is read.
+
+    EndOfFile is the only size this slice trusts: it is reported by the same
+    opened object whose 128-bit identity was compared with the enumeration.
+    """
+
+    _fields_ = [
+        ("AllocationSize", ctypes.c_int64),
+        ("EndOfFile", ctypes.c_int64),
+        ("NumberOfLinks", ctypes.c_uint32),
+        ("DeletePending", ctypes.c_ubyte),
+        ("Directory", ctypes.c_ubyte),
     ]
 
 
@@ -821,6 +808,133 @@ def _handle_state(handle: int, path: str) -> _DirectoryState:
         )
     identity = _file_id(handle, path)
     return _DirectoryState(attributes, tag, basic.ChangeTime, basic.LastWriteTime, identity)
+
+
+# --- P0-2 slice 2: content read bound to the verified file handle -------------
+
+
+def _read_bytes(handle: int, buffer: ctypes.Array, wanted: int, label: str) -> int:
+    """Read at most ``wanted`` bytes through an opened handle; return bytes read.
+
+    A read that begins at or past the end of the file is not a failure: the
+    documented form is ``ERROR_HANDLE_EOF`` and the observed form on this build
+    is a successful call reporting zero bytes, so both are reported as zero.
+    A short read is not a failure either; the caller keeps reading and compares
+    the total with the size it expects.
+    """
+    received = ctypes.c_uint32(0)
+    ok = _kernel().ReadFile(
+        ctypes.c_void_p(handle), buffer, wanted, ctypes.byref(received), None,
+    )
+    if not ok:
+        error = ctypes.get_last_error()
+        if error == _ERROR_HANDLE_EOF:
+            return 0
+        if error in {_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND}:
+            # The handle was opened from an enumerated entry and its share mode
+            # refuses deletes, so the object cannot legitimately be gone: the
+            # state of this entry cannot be explained, which is a contradiction
+            # rather than a coverage gap.
+            raise CaptureError(
+                f"the object being read disappeared while its handle was held: "
+                f"{label} (winerror={error})"
+            )
+        raise _Unreadable(
+            _observation_for_winerror(error),
+            f"cannot read the content of {label} (winerror={error})",
+        )
+    return received.value
+
+
+def _file_state(handle: int, path: str) -> tuple[_DirectoryState, int]:
+    """Read identity, attributes, tag, timestamps and EndOfFile from one handle."""
+    state = _handle_state(handle, path)
+    standard = _FileStandardInfo()
+    if not _kernel().GetFileInformationByHandleEx(
+        ctypes.c_void_p(handle), _FILE_STANDARD_INFO_CLASS,
+        ctypes.byref(standard), ctypes.sizeof(standard),
+    ):
+        raise CaptureError(
+            f"cannot read the size of {path} from its handle "
+            f"(winerror={ctypes.get_last_error()})"
+        )
+    if standard.Directory:
+        raise CaptureError(f"{path} is a directory, so it has no file content to read")
+    return state, int(standard.EndOfFile)
+
+
+def _hash_open_handle(
+    handle: int,
+    label: str,
+    identity: tuple[int, bytes],
+    enumerated_size: int,
+) -> tuple[int, str]:
+    """Hash the content read from a handle whose identity was already verified.
+
+    Three sizes must agree before a hash is produced: the size the directory
+    enumeration reported, the size the handle reports before the read, and the
+    size the handle reports after the read. The first comparison shows whether
+    the object changed between enumeration and open; the third shows whether it
+    changed during the read. Disagreement is a coverage gap with no hash, not a
+    hash of whichever bytes happened to be returned.
+
+    Holding this handle keeps the object from being renamed or deleted, because
+    the share mode omits FILE_SHARE_DELETE. It does not keep another handle from
+    writing: see the limitation disclosed by the caller.
+    """
+    before, before_size = _file_state(handle, label)
+    if before.identity != identity:
+        raise CaptureError(
+            f"object identity mismatch for {label}: the handle no longer reports "
+            "the identity that was verified before its content was read"
+        )
+    if before.reparse_tag or before.attributes & _REPARSE_POINT:
+        raise CaptureError(
+            f"a reparse point was set on {label} before its content was read "
+            f"(tag=0x{before.reparse_tag:08X})"
+        )
+    if before_size < 0:
+        raise CaptureError(f"{label} reports an impossible size: {before_size}")
+    if before_size != enumerated_size:
+        raise _UnstableFile(
+            f"file changed between enumeration and read: the directory reported "
+            f"{enumerated_size} bytes, the handle reports {before_size} bytes"
+        )
+    digest = hashlib.sha256()
+    buffer = ctypes.create_string_buffer(_READ_CHUNK)
+    total = 0
+    while total < before_size:
+        wanted = min(_READ_CHUNK, before_size - total)
+        received = _read_bytes(handle, buffer, wanted, label)
+        if received == 0:
+            break
+        digest.update(buffer.raw[:received])
+        total += received
+    if total != before_size:
+        raise _UnstableFile(
+            f"file ended after {total} of {before_size} bytes while it was being read"
+        )
+    after, after_size = _file_state(handle, label)
+    if after.reparse_tag or after.attributes & _REPARSE_POINT:
+        raise CaptureError(
+            f"a reparse point was set on {label} while its content was being read "
+            f"(tag=0x{after.reparse_tag:08X})"
+        )
+    if after.identity != before.identity:
+        raise CaptureError(
+            f"object identity changed while the content of {label} was being read"
+        )
+    if after_size != before_size:
+        raise _UnstableFile(
+            f"file size changed from {before_size} to {after_size} bytes while it "
+            "was being read"
+        )
+    if after.stable_signature() != before.stable_signature():
+        raise _UnstableFile(
+            f"file attributes or timestamps changed while the content of {label} "
+            "was being read"
+        )
+    return before_size, "sha256:" + digest.hexdigest()
 
 
 def _child_path(directory_path: str, name: str) -> str:
@@ -1119,29 +1233,33 @@ def _scan_directory(
             continue
         entry = {"p": relative, "t": "f", "s": record.size}
         try:
-            child_handle = _open_child(child_path, relative, _ATTRIBUTE_ACCESS)
+            # FILE_READ_DATA is what lets the content be read from this object
+            # instead of from the name that pointed at it during enumeration.
+            child_handle = _open_child(
+                child_path, relative, _FILE_READ_ACCESS | _ATTRIBUTE_ACCESS,
+            )
         except _Unreadable as exc:
             entry["obs"] = exc.observation
             issues.append(CollectionIssue(relative, exc.observation, exc.detail))
             entries.append(entry)
             continue
         try:
-            _verify_child(child_handle, child_path, record, before.identity[0])
-            # File content is still read through the verified path in this
-            # implementation stage; slice 2 moves it onto this handle.
+            identity = _verify_child(
+                child_handle, child_path, record, before.identity[0],
+            )[2]
             try:
-                before_stat = os.stat(child_path)
-                entry["s"] = before_stat.st_size
-                entry["h"] = _hash_regular_file(Path(child_path), before_stat)
+                size, digest = _hash_open_handle(
+                    child_handle, child_path, identity, record.size,
+                )
             except _UnstableFile as exc:
-                entry.pop("h", None)
                 entry["obs"] = "io_error"
                 issues.append(CollectionIssue(relative, "unstable", str(exc)))
-            except OSError as exc:
-                entry.pop("h", None)
-                observation = _obs_for_error(exc)
-                entry["obs"] = observation
-                issues.append(CollectionIssue(relative, observation, _detail(exc)))
+            except _Unreadable as exc:
+                entry["obs"] = exc.observation
+                issues.append(CollectionIssue(relative, exc.observation, exc.detail))
+            else:
+                entry["s"] = size
+                entry["h"] = digest
         finally:
             _close_handle(child_handle)
         entries.append(entry)
@@ -1220,8 +1338,20 @@ def _capture_context(
             "the count of ignored descendants is still produced by path-based scanning "
             "(os.scandir, os.lstat, os.path.ismount), so ignored_path_count may be inaccurate; this affects "
             "the declared exclusion count only and is not a channel for capturing ignored file content",
-            "file content is still read through the path of a verified entry in this implementation stage, "
-            "so the content hash is not yet bound to the verified file handle",
+            "file content is read from the same handle whose 128-bit file identity was compared "
+            "with the directory enumeration, so a file that is deleted and replaced cannot be "
+            "hashed in place of the enumerated object",
+            "the read handle shares FILE_SHARE_READ and FILE_SHARE_WRITE but not FILE_SHARE_DELETE, "
+            "so renames and deletes of the file are refused while it is read, but concurrent writes "
+            "to its content are not refused",
+            "the file content hash is checked, not proven: the size, LastWriteTime, ChangeTime and "
+            "reparse state are compared before and after the read, and a disagreement produces a "
+            "coverage gap instead of a hash, but a writer holding its own handle can rewrite bytes "
+            "in place without changing the size, and NTFS and ReFS may defer the metadata update "
+            "until the writing handle is closed, in which case the change is not detected and the "
+            "resulting hash is not evidence of one atomic state",
+            "entries without a content hash record the size reported by the directory enumeration; "
+            "no path-based re-read participates in file content evidence",
         ]
     )
     return CaptureResult(manifest, tuple(issues), ignored_count, limitations)

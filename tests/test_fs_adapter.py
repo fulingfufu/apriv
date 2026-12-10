@@ -243,23 +243,44 @@ def test_unidentifiable_child_aborts_instead_of_dropping_it(tmp_path: Path, monk
 
 
 def test_file_change_during_hash_is_a_coverage_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A change observed after the content read is recorded, not hashed away."""
+    """A change seen from the read handle after the content read is recorded, not hashed away."""
     child = tmp_path / "changing.bin"
     child.write_bytes(b"before")
-    original = os.lstat
+    real = fs._kernel()
+    original_open = fs._open_child
+    file_handles: set[int] = set()
+    basic_reads: dict[int, int] = {}
 
-    def changing(path):
-        # The hash's closing check re-reads the path; mutate first so the read
-        # returns a signature that differs from the one the hash started with.
+    def record_open(path: str, label: str, access: int) -> int:
+        handle = original_open(path, label, access)
         if _same_location(path, child):
-            child.write_bytes(b"after!")
-        return original(path)
+            file_handles.add(handle)
+        return handle
 
-    monkeypatch.setattr(fs.os, "lstat", changing)
+    class Drifting:
+        """Second basic-info read of the file reports a different ChangeTime."""
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(real, name)
+
+        def GetFileInformationByHandleEx(self, handle: object, info_class: int,
+                                          buffer: object, size: int) -> int:
+            ok = real.GetFileInformationByHandleEx(handle, info_class, buffer, size)
+            if ok and info_class == fs._FILE_BASIC_INFO_CLASS and _handle_value(handle) in file_handles:
+                key = _handle_value(handle)
+                basic_reads[key] = basic_reads.get(key, 0) + 1
+                if basic_reads[key] > 1:
+                    basic = ctypes.cast(buffer, ctypes.POINTER(fs._FileBasicInfo)).contents
+                    basic.ChangeTime += 100
+            return ok
+
+    monkeypatch.setattr(fs, "_open_child", record_open)
+    monkeypatch.setattr(fs, "_kernel", lambda: Drifting())
     result = _capture_root(tmp_path)
     entry = result.manifest["entries"][0]
     assert entry["obs"] == "io_error"
     assert "h" not in entry
+    assert result.issues[0].path == "changing.bin"
     assert result.issues[0].kind == "unstable"
 
 
@@ -1021,7 +1042,12 @@ def test_object_that_disappears_after_enumeration_fails_closed(
 
         def CreateFileW(self, path: object, access: int, share: int, security: object,
                         disposition: int, flags: int, template: object) -> int:
-            if str(path).endswith("a.txt") and access == fs._ATTRIBUTE_ACCESS:
+            # Files are now opened for reading as well as for attributes, so the
+            # fake must refuse both masks to keep exercising the same rule.
+            if str(path).endswith("a.txt") and access in {
+                fs._ATTRIBUTE_ACCESS,
+                fs._FILE_READ_ACCESS | fs._ATTRIBUTE_ACCESS,
+            }:
                 ctypes.set_last_error(2)
                 return _INVALID_HANDLE_VALUE
             return real.CreateFileW(path, access, share, security, disposition, flags, template)
@@ -1116,3 +1142,462 @@ def test_denial_inside_an_ignored_subtree_is_still_a_coverage_gap(
     assert entries["sub/blocked"] == {"p": "sub/blocked", "t": "d", "obs": "denied"}
     assert result.ignored_path_count == 1
     assert any(issue.path == "sub/blocked" and issue.kind == "denied" for issue in result.issues)
+
+
+# --- P0-2 slice 2: content read bound to the verified file handle -----------
+
+
+def _handle_value(handle: object) -> object:
+    """Handles arrive as ``c_void_p`` from the scan and as plain ints from CreateFileW."""
+    return handle.value if isinstance(handle, ctypes.c_void_p) else handle
+
+
+def _set_received(received: object, value: int) -> None:
+    """Write through the ``LPWORD`` the scan passed to ReadFile."""
+    ctypes.cast(received, ctypes.POINTER(ctypes.c_uint32)).contents.value = value
+
+
+def _received_value(received: object) -> int:
+    """Read the byte count the real ReadFile wrote through the ``LPWORD``."""
+    return ctypes.cast(received, ctypes.POINTER(ctypes.c_uint32)).contents.value
+
+
+class _FileReadFake:
+    """A kernel32 proxy whose faults fire only on handles opened for one file.
+
+    Handles are recognised by the name they were opened with, so a hook never
+    fires for the directory handles the scan also holds. The file handle is
+    closed before the parent directory is re-inspected, so a recycled handle
+    number can only ever affect the discarded root-unstable flag.
+    """
+
+    def __init__(self, real: object, suffix: str) -> None:
+        self._real = real
+        self._suffix = suffix
+        self._handles: set[int] = set()
+        self._calls = {"size": 0, "basic": 0, "attributes": 0, "file_id": 0, "read": 0}
+        self.size_hook: object = None
+        self.basic_hook: object = None
+        self.attribute_hook: object = None
+        self.identity_hook: object = None
+        self.read_hook: object = None
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
+    def _target(self, handle: object) -> bool:
+        return _handle_value(handle) in self._handles
+
+    def CreateFileW(self, path: object, access: int, share: int, security: object,
+                    disposition: int, flags: int, template: object) -> int:
+        handle = self._real.CreateFileW(path, access, share, security, disposition, flags, template)
+        if handle not in (None, _INVALID_HANDLE_VALUE) and str(path).endswith(self._suffix):
+            self._handles.add(handle)
+        return handle
+
+    def GetFileInformationByHandleEx(self, handle: object, info_class: int,
+                                     buffer: object, size: int) -> int:
+        ok = self._real.GetFileInformationByHandleEx(handle, info_class, buffer, size)
+        if not ok or not self._target(handle):
+            return ok
+        if info_class == fs._FILE_STANDARD_INFO_CLASS and self.size_hook is not None:
+            self._calls["size"] += 1
+            info = ctypes.cast(buffer, ctypes.POINTER(fs._FileStandardInfo)).contents
+            self.size_hook(self._calls["size"], info)
+        elif info_class == fs._FILE_BASIC_INFO_CLASS and self.basic_hook is not None:
+            self._calls["basic"] += 1
+            basic = ctypes.cast(buffer, ctypes.POINTER(fs._FileBasicInfo)).contents
+            self.basic_hook(self._calls["basic"], basic)
+        elif info_class == fs._FILE_ATTRIBUTE_TAG_INFO_CLASS and self.attribute_hook is not None:
+            self._calls["attributes"] += 1
+            info = ctypes.cast(buffer, ctypes.POINTER(fs._FileAttributeTagInfo)).contents
+            self.attribute_hook(self._calls["attributes"], info)
+        elif info_class == fs._FILE_ID_INFO_CLASS and self.identity_hook is not None:
+            self._calls["file_id"] += 1
+            info = ctypes.cast(buffer, ctypes.POINTER(fs._FileIdInfo)).contents
+            self.identity_hook(self._calls["file_id"], info)
+        return ok
+
+    def ReadFile(self, handle: object, buffer: object, wanted: int,
+                 received: object, overlapped: object) -> int:
+        if self.read_hook is None or not self._target(handle):
+            return self._real.ReadFile(handle, buffer, wanted, received, overlapped)
+        self._calls["read"] += 1
+        return self.read_hook(self._calls["read"], handle, buffer, wanted, received)
+
+    @property
+    def calls(self) -> dict[str, int]:
+        return dict(self._calls)
+
+
+def _install_file_fake(monkeypatch: pytest.MonkeyPatch, suffix: str) -> _FileReadFake:
+    real = fs._kernel()
+    fake = _FileReadFake(real, suffix)
+    monkeypatch.setattr(fs, "_kernel", lambda: fake)
+    return fake
+
+
+def _only_file_entry(result: object) -> dict:
+    entries = result.manifest["entries"]
+    assert len(entries) == 1
+    return entries[0]
+
+
+def test_file_content_never_reopens_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S2.3: hashing a regular file must not go back to the name for os.stat, os.lstat or open.
+
+    The guard fires only for this file, so unrelated callers (the test runner's own
+    capture machinery) keep working while the capture runs.
+    """
+    import builtins
+
+    child = tmp_path / "data.bin"
+    content = b"a\r\n\x00b\n"
+    child.write_bytes(content)
+    forbidden: list[str] = []
+
+    def guard(name: str, original: object):
+        def checked(target: object, *args: object, **kwargs: object) -> object:
+            try:
+                text = os.fspath(target)
+            except TypeError:
+                text = None
+            if text is not None and isinstance(text, str) and _same_location(text, child):
+                forbidden.append(name)
+                raise AssertionError(f"{name} was used to reach the file by name")
+            return original(target, *args, **kwargs)
+        return checked
+
+    monkeypatch.setattr(fs.os, "stat", guard("os.stat", os.stat))
+    monkeypatch.setattr(fs.os, "lstat", guard("os.lstat", os.lstat))
+    monkeypatch.setattr(Path, "open", guard("Path.open", Path.open))
+    monkeypatch.setattr(builtins, "open", guard("builtins.open", builtins.open))
+    result = _capture_root(tmp_path)
+    assert forbidden == []
+    entry = _only_file_entry(result)
+    assert entry == {
+        "p": "data.bin", "t": "f", "s": len(content),
+        "h": "sha256:" + hashlib.sha256(content).hexdigest(),
+    }
+
+
+def test_regular_file_is_opened_for_reading_and_attributes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2.3: the content read uses FILE_READ_DATA on the handle that is verified."""
+    child = tmp_path / "data.bin"
+    child.write_bytes(b"payload")
+    access_used: list[int] = []
+    original = fs._open_child
+
+    def spy(path: str, label: str, access: int) -> int:
+        if _same_location(path, child):
+            access_used.append(access)
+        return original(path, label, access)
+
+    monkeypatch.setattr(fs, "_open_child", spy)
+    result = _capture_root(tmp_path)
+    assert access_used == [fs._FILE_READ_ACCESS | fs._ATTRIBUTE_ACCESS]
+    assert "h" in _only_file_entry(result)
+
+
+def test_chunked_reads_are_concatenated_into_the_full_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2.2: many small full reads are concatenated; each one returns what it asked for."""
+    content = b"0123456789"
+    (tmp_path / "data.bin").write_bytes(content)
+    fake = _install_file_fake(monkeypatch, "data.bin")
+    real_read = fake._real.ReadFile
+    pairs: list[tuple[int, int]] = []
+
+    def small_requests(call_index: int, handle: object, buffer: object,
+                       wanted: int, received: object) -> int:
+        # A request of 3 bytes that returns 3 bytes is a full read, not a short
+        # one: this test covers chunking and concatenation only. The genuine
+        # short read is covered by the truncation test below.
+        ok = real_read(handle, buffer, min(wanted, 3), received, None)
+        pairs.append((min(wanted, 3), _received_value(received)))
+        return ok
+
+    fake.read_hook = small_requests
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert entry["s"] == len(content)
+    assert entry["h"] == "sha256:" + hashlib.sha256(content).hexdigest()
+    assert len(pairs) >= 4
+    assert all(request == returned for request, returned in pairs)
+    assert result.issues == ()
+
+
+def test_genuine_positive_short_read_continues_and_is_caught(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2.2: a request for 10 bytes answered with 6 is a real short read.
+
+    A stable file cannot produce one: the only ways to get fewer bytes than
+    requested are a request past the end of the file or a concurrent
+    truncation. This test performs the second one through a separate writer,
+    then checks that the scan keeps reading, notices the missing bytes and
+    produces a gap instead of a hash over 6 of 10 bytes.
+    """
+    target = tmp_path / "data.bin"
+    content = b"0123456789"
+    target.write_bytes(content)
+    fake = _install_file_fake(monkeypatch, "data.bin")
+    real_read = fake._real.ReadFile
+    pairs: list[tuple[int, int]] = []
+
+    def truncate_then_read(call_index: int, handle: object, buffer: object,
+                           wanted: int, received: object) -> int:
+        if call_index == 1:
+            os.truncate(target, 6)      # a second writer shrinks the file
+        ok = real_read(handle, buffer, wanted, received, None)
+        pairs.append((wanted, _received_value(received)))
+        return ok
+
+    fake.read_hook = truncate_then_read
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert pairs[0] == (10, 6), "the first read must be short in the positive sense"
+    assert len(pairs) >= 2, "the scan must keep reading after a positive short read"
+    assert entry["obs"] == "io_error"
+    assert entry["s"] == len(content)
+    assert "h" not in entry
+    assert result.issues[0].kind == "unstable"
+    assert "ended after 6 of 10 bytes" in result.issues[0].detail
+
+
+def test_early_end_of_file_is_unstable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S2.2: zero bytes before the expected size is a gap with no hash."""
+    content = b"0123456789"
+    (tmp_path / "data.bin").write_bytes(content)
+    fake = _install_file_fake(monkeypatch, "data.bin")
+    real_read = fake._real.ReadFile
+
+    def ends_early(call_index: int, handle: object, buffer: object,
+                   wanted: int, received: object) -> int:
+        if call_index > 1:
+            _set_received(received, 0)
+            return 1
+        return real_read(handle, buffer, min(wanted, 4), received, None)
+
+    fake.read_hook = ends_early
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert entry["obs"] == "io_error"
+    assert entry["s"] == len(content)   # the enumeration size is what remains
+    assert "h" not in entry
+    assert result.issues[0].kind == "unstable"
+    assert "ended after 4 of 10 bytes" in result.issues[0].detail
+
+
+@pytest.mark.parametrize(("winerror", "observation"), [(5, "denied"), (32, "denied"), (1, "io_error")])
+def test_read_errors_are_reported_as_coverage_gaps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int, observation: str,
+) -> None:
+    """S2.3: read failures keep their own class and never yield a hash."""
+    (tmp_path / "data.bin").write_bytes(b"payload")
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def fails(call_index: int, handle: object, buffer: object,
+              wanted: int, received: object) -> int:
+        ctypes.set_last_error(winerror)
+        _set_received(received, 0)
+        return 0
+
+    fake.read_hook = fails
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert entry["obs"] == observation
+    assert "h" not in entry
+    assert result.issues[0].kind == observation
+    assert f"winerror={winerror}" in result.issues[0].detail
+
+
+@pytest.mark.parametrize("winerror", [2, 3])
+def test_file_that_disappears_during_the_read_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int,
+) -> None:
+    """S2.3: a held handle cannot report the object as gone; that is a contradiction."""
+    (tmp_path / "data.bin").write_bytes(b"payload")
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def gone(call_index: int, handle: object, buffer: object,
+             wanted: int, received: object) -> int:
+        ctypes.set_last_error(winerror)
+        _set_received(received, 0)
+        return 0
+
+    fake.read_hook = gone
+    with pytest.raises(CaptureError, match="disappeared"):
+        _capture_root(tmp_path)
+
+
+def test_size_growth_after_the_read_is_unstable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file that grew after the content was read has no trustworthy hash."""
+    content = b"0123456789"
+    (tmp_path / "data.bin").write_bytes(content)
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def grows(call_index: int, info: object) -> None:
+        if call_index > 1:
+            info.EndOfFile += 6
+
+    fake.size_hook = grows
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert entry["obs"] == "io_error"
+    assert "h" not in entry
+    assert result.issues[0].kind == "unstable"
+    assert "size changed" in result.issues[0].detail
+
+
+def test_handle_size_disagreeing_with_the_enumeration_is_unstable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2.1: the enumeration size, the pre-read size and the post-read size must agree."""
+    content = b"0123456789"
+    (tmp_path / "data.bin").write_bytes(content)
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def already_different(call_index: int, info: object) -> None:
+        if call_index == 1:
+            info.EndOfFile += 1
+
+    fake.size_hook = already_different
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert entry["obs"] == "io_error"
+    assert "h" not in entry
+    assert result.issues[0].kind == "unstable"
+    assert "between enumeration and read" in result.issues[0].detail
+
+
+@pytest.mark.parametrize(
+    ("drift_at", "match"),
+    [(2, "no longer reports the identity"), (3, "identity changed while")],
+)
+def test_identity_contradiction_during_the_read_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift_at: int, match: str,
+) -> None:
+    """S2.3: identity drift is a contradiction, never downgraded to a coverage gap."""
+    (tmp_path / "data.bin").write_bytes(b"payload")
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def drifts(call_index: int, info: object) -> None:
+        if call_index == drift_at:
+            info.file_id[0] ^= 0xFF
+
+    fake.identity_hook = drifts
+    with pytest.raises(CaptureError, match=match):
+        _capture_root(tmp_path)
+
+
+def test_reparse_point_set_during_the_read_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reparse point appearing during the read changes the object's kind."""
+    (tmp_path / "data.bin").write_bytes(b"payload")
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def becomes_link(call_index: int, info: object) -> None:
+        if call_index > 2:
+            info.file_attributes |= fs._REPARSE_POINT
+            info.reparse_tag = 0xA000000C
+
+    fake.attribute_hook = becomes_link
+    with pytest.raises(CaptureError, match="reparse point"):
+        _capture_root(tmp_path)
+
+
+def test_last_access_time_change_does_not_mark_unstable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reading updates the access time, so it must not be part of the stability check."""
+    content = b"payload"
+    (tmp_path / "data.bin").write_bytes(content)
+    fake = _install_file_fake(monkeypatch, "data.bin")
+
+    def touches_access(call_index: int, basic: object) -> None:
+        if call_index > 1:
+            basic.LastAccessTime += 1000
+
+    fake.basic_hook = touches_access
+    result = _capture_root(tmp_path)
+    entry = _only_file_entry(result)
+    assert entry["h"] == "sha256:" + hashlib.sha256(content).hexdigest()
+    assert result.issues == ()
+
+
+def test_read_handle_refuses_a_concurrent_delete_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S2.1: while the content handle is open, a DELETE open is refused by the system."""
+    (tmp_path / "held.bin").write_bytes(b"payload")
+    original = fs._read_bytes
+    attempts: list[int] = []
+
+    def probing(handle: int, buffer: object, wanted: int, label: str) -> int:
+        if not attempts:
+            kernel = fs._kernel()
+            probe = kernel.CreateFileW(
+                label, 0x00010000, fs._FILE_SHARE_READ | fs._FILE_SHARE_WRITE,
+                None, fs._OPEN_EXISTING,
+                fs._FILE_FLAG_BACKUP_SEMANTICS | fs._FILE_FLAG_OPEN_REPARSE_POINT, None,
+            )
+            if probe in (None, _INVALID_HANDLE_VALUE):
+                attempts.append(ctypes.get_last_error())
+            else:
+                attempts.append(0)
+                kernel.CloseHandle(ctypes.c_void_p(probe))
+        return original(handle, buffer, wanted, label)
+
+    monkeypatch.setattr(fs, "_read_bytes", probing)
+    result = _capture_root(tmp_path)
+    assert attempts == [32], "a delete open must be refused with ERROR_SHARING_VIOLATION"
+    assert "h" in _only_file_entry(result)
+    # Control: with no read handle held, the same DELETE open is granted.
+    kernel = fs._kernel()
+    verbatim = "\\\\?\\" + str(tmp_path / "held.bin")
+    after = kernel.CreateFileW(
+        verbatim, 0x00010000, fs._FILE_SHARE_READ | fs._FILE_SHARE_WRITE,
+        None, fs._OPEN_EXISTING,
+        fs._FILE_FLAG_BACKUP_SEMANTICS | fs._FILE_FLAG_OPEN_REPARSE_POINT, None,
+    )
+    assert after not in (None, _INVALID_HANDLE_VALUE)
+    kernel.CloseHandle(ctypes.c_void_p(after))
+
+
+def test_empty_file_matches_the_conformance_vector(tmp_path: Path) -> None:
+    """S2.6: an empty file keeps the conformance entry and root hash."""
+    (tmp_path / "a.txt").write_bytes(b"")
+    scope = {
+        "root_id": "ws-1", "recovery_point_id": "rp-1", "expect_empty_root": False,
+        "follow_symlinks": False, "case": "sensitive", "normalize": "none",
+        "ignore": [], "ignore_mode": "glob-v1",
+    }
+    result = fs.capture_workspace(tmp_path, scope, _capture(), _provenance())
+    assert result.manifest["entries"] == [{
+        "p": "a.txt", "t": "f", "s": 0,
+        "h": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    }]
+    assert result.manifest["root_hash"] == (
+        "sha256:d825b8581b129443a02380aff76ff97aec39c04186d2c3488bf882f18a22ac65"
+    )
+
+
+def test_stable_workspace_hashes_are_reproducible(tmp_path: Path) -> None:
+    """S2.6: stable files produce the same root hash on every capture."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.bin").write_bytes(b"alpha")
+    (tmp_path / "b.txt").write_bytes(b"beta")
+    first = _capture_root(tmp_path)
+    second = _capture_root(tmp_path)
+    assert first.manifest["root_hash"] == second.manifest["root_hash"]
+    assert not first.issues
+    entries = {entry["p"]: entry for entry in first.manifest["entries"]}
+    assert entries["src/a.bin"]["h"] == "sha256:" + hashlib.sha256(b"alpha").hexdigest()
+    assert entries["b.txt"]["h"] == "sha256:" + hashlib.sha256(b"beta").hexdigest()
+
+
