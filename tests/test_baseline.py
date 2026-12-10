@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 import apriv.baseline as baseline
 from apriv.baseline import create_baseline, load_baseline
-from apriv.models import BaselineStoreError
+from apriv.models import BaselineStoreError, CaptureError
 
 
 def _options(root: Path, store: Path, **changes) -> dict:
@@ -30,6 +31,16 @@ def _options(root: Path, store: Path, **changes) -> dict:
     }
     value.update(changes)
     return value
+
+
+def _make_junction(link: Path, target: Path) -> None:
+    completed = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        pytest.skip(f"Windows junction creation is unavailable: {completed.stdout}{completed.stderr}")
 
 
 def _snapshot(root: Path) -> dict[str, tuple]:
@@ -125,3 +136,53 @@ def test_capture_does_not_modify_workspace(tmp_path: Path) -> None:
     assert after == before
     assert root not in result.record_path.parents
     assert root not in result.manifest_path.parents
+
+
+# --- P0-1 root acquisition through the baseline entry point -----------------
+
+
+def test_junction_root_via_create_baseline_leaves_no_store(tmp_path: Path) -> None:
+    """B2: a rejected root must fail before anything is written to the store."""
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "a.txt").write_bytes(b"a")
+    junction = tmp_path / "jnk"
+    _make_junction(junction, target)
+    store = tmp_path / "store"
+    with pytest.raises(CaptureError, match="reparse point"):
+        create_baseline(**_options(junction, store))
+    assert not store.exists()
+
+
+def test_intermediate_junction_via_create_baseline_leaves_no_store(tmp_path: Path) -> None:
+    """B3 (second entry point): the intermediate component is refused, no store residue."""
+    target = tmp_path / "target"
+    (target / "ws").mkdir(parents=True)
+    (target / "ws" / "a.txt").write_bytes(b"a")
+    junction = tmp_path / "jnk"
+    _make_junction(junction, target)
+    store = tmp_path / "store"
+    with pytest.raises(CaptureError, match="reparse point"):
+        create_baseline(**_options(junction / "ws", store))
+    assert not store.exists()
+
+
+def test_nested_store_inside_workspace_is_rejected_before_capture(tmp_path: Path) -> None:
+    """B13: the store check still uses the pinned root's own path."""
+    root = tmp_path / "workspace"
+    (root / "sub").mkdir(parents=True)
+    (root / "a.txt").write_bytes(b"a")
+    with pytest.raises(BaselineStoreError, match="outside"):
+        create_baseline(**_options(root, root / "sub" / "store"))
+    assert not (root / "sub" / "store").exists()
+    with pytest.raises(BaselineStoreError, match="outside"):
+        create_baseline(**_options(root, root))
+
+
+def test_baseline_releases_the_root_after_capture(tmp_path: Path) -> None:
+    """B11 at the baseline level: the workspace can be renamed once capture returns."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "a.txt").write_bytes(b"a")
+    create_baseline(**_options(root, tmp_path / "store"))
+    os.rename(root, tmp_path / "workspace-renamed")

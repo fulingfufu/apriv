@@ -621,6 +621,8 @@ Where supported, the implementation should detect relevant changes during observ
 
 Repeated scans alone do not guarantee detection of every possible concurrent change. The report must disclose the consistency mechanism and its limitations.
 
+Pinning the workspace root and its ancestors refuses renames and deletes of those directories, but it does not prevent a writer holding `FILE_WRITE_DATA` from setting a reparse point on a physically empty root. An implementation that pins a root must therefore re-read the root's reparse attribute on a handle opened with `FILE_FLAG_OPEN_REPARSE_POINT` and fail closed if a reparse point is present, because a path-based scan resolves through such a reparse point while the root's file identity may remain unchanged. A reparse point that is set and removed entirely inside the observation window may still go undetected; closing that gap requires enumeration that does not re-resolve the path, such as handle-relative enumeration, and is not claimed by version 0.1.0.
+
 ### 12.3 Baseline Trust
 
 APRIV must record baseline provenance and trust assumptions. Baseline trust must be evaluated independently from post-rollback state comparison.

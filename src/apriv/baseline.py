@@ -9,13 +9,12 @@ from typing import Any
 
 from . import __version__
 from .canonical import canonical_bytes, sha256_prefixed
-from .fs_adapter import capture_workspace, utc_timestamp
+from .fs_adapter import capture_workspace, open_root_context, utc_timestamp
 from .manifest import load_json_document, load_manifest, manifest_digest
 from .models import (
     AprivError,
     BaselineCreationResult,
     BaselineStoreError,
-    CaptureError,
     ManifestValidationError,
 )
 
@@ -121,13 +120,7 @@ def create_baseline(
     time_source_identity: str,
 ) -> BaselineCreationResult:
     """Capture and save a baseline, returning success only after read-back."""
-    try:
-        root_path = Path(root).resolve(strict=True)
-    except OSError as exc:
-        raise CaptureError(f"workspace root is unavailable: {exc}") from exc
     store_path = Path(store).resolve(strict=False)
-    if not _outside_workspace(root_path, store_path):
-        raise BaselineStoreError("baseline store must be outside the scanned workspace")
 
     scope = {
         "root_id": root_id,
@@ -153,7 +146,10 @@ def create_baseline(
         "adapter_version": __version__,
     }
     provenance = {"provider": provider, "identity": identity, "policy_id": policy_id}
-    captured = capture_workspace(root_path, scope, capture, provenance)
+    with open_root_context(root) as context:
+        if not _outside_workspace(Path(context.dos_path), store_path):
+            raise BaselineStoreError("baseline store must be outside the scanned workspace")
+        captured = capture_workspace(context, scope, capture, provenance)
     manifest = captured.manifest
     digest = manifest_digest(manifest)
     baseline_id = "bl-" + uuid.uuid4().hex

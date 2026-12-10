@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import os
 import re
@@ -305,33 +306,374 @@ def _check_collisions(entries: list[dict[str, Any]], case: str) -> None:
         seen[key] = path
 
 
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_LIST_DIRECTORY = 0x00000001
+_FILE_SHARE_READ = 0x00000001
+_FILE_SHARE_WRITE = 0x00000002
+_OPEN_EXISTING = 3
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_FILE_ID_INFO_CLASS = 18
+_FILE_ATTRIBUTE_TAG_INFO_CLASS = 9
+_VOLUME_NAME_DOS = 0
+_FILE_NAME_NORMALIZED = 0
+_FINAL_PATH_BUFFER = 32768
+_DRIVE_REMOTE = 4
+
+# Pinning uses FILE_LIST_DIRECTORY alone and a share mode that omits
+# FILE_SHARE_DELETE: that combination is what refuses concurrent renames of the
+# opened directory (see the P0-1 design record). FILE_READ_ATTRIBUTES-only
+# handles do not refuse renames, so they are deliberately not used.
+_PIN_ACCESS = _FILE_LIST_DIRECTORY
+_PIN_SHARE = _FILE_SHARE_READ | _FILE_SHARE_WRITE
+
+_FILE_ID_BYTES = 16
+_ZERO_FILE_ID = bytes(_FILE_ID_BYTES)
+
+
+class _FileIdInfo(ctypes.Structure):
+    _fields_ = [
+        ("volume_serial_number", ctypes.c_uint64),
+        ("file_id", ctypes.c_ubyte * _FILE_ID_BYTES),
+    ]
+
+
+class _FileAttributeTagInfo(ctypes.Structure):
+    _fields_ = [
+        ("file_attributes", ctypes.c_uint32),
+        ("reparse_tag", ctypes.c_uint32),
+    ]
+
+
+_kernel32: Any = None
+
+
+def _kernel() -> Any:
+    global _kernel32
+    if _kernel32 is None:
+        if os.name != "nt":
+            raise CaptureError("workspace capture requires Windows file identity")
+        library = ctypes.WinDLL("kernel32", use_last_error=True)
+        library.CreateFileW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+            ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+        ]
+        library.CreateFileW.restype = ctypes.c_void_p
+        library.GetFinalPathNameByHandleW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+        ]
+        library.GetFinalPathNameByHandleW.restype = ctypes.c_uint32
+        library.GetFileInformationByHandleEx.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+        ]
+        library.GetFileInformationByHandleEx.restype = ctypes.c_int
+        library.CloseHandle.argtypes = [ctypes.c_void_p]
+        library.CloseHandle.restype = ctypes.c_int
+        library.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+        library.GetDriveTypeW.restype = ctypes.c_uint32
+        _kernel32 = library
+    return _kernel32
+
+
+def _drive_type(drive: str) -> int:
+    """Return the Win32 drive type for a root-relative drive such as ``D:``."""
+    return _kernel().GetDriveTypeW(drive + "\\")
+
+
+def _open_directory_handle(path: str, label: str) -> int:
+    handle = _kernel().CreateFileW(
+        path,
+        _PIN_ACCESS,
+        _PIN_SHARE,
+        None,
+        _OPEN_EXISTING,
+        _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT,
+        None,
+    )
+    # CreateFileW reports failure as INVALID_HANDLE_VALUE (or NULL under ctypes);
+    # both must be rejected explicitly, never treated as a valid handle.
+    if handle is None or handle == _INVALID_HANDLE_VALUE:
+        raise CaptureError(
+            f"{label} is unavailable or cannot be pinned: {path} "
+            f"(winerror={ctypes.get_last_error()})"
+        )
+    return handle
+
+
+def _close_handle(handle: int) -> None:
+    _kernel().CloseHandle(ctypes.c_void_p(handle))
+
+
+def _final_path(handle: int) -> str:
+    buffer = ctypes.create_unicode_buffer(_FINAL_PATH_BUFFER)
+    length = _kernel().GetFinalPathNameByHandleW(
+        handle, buffer, _FINAL_PATH_BUFFER, _VOLUME_NAME_DOS | _FILE_NAME_NORMALIZED,
+    )
+    if length == 0 or length >= _FINAL_PATH_BUFFER:
+        raise CaptureError(
+            f"workspace root has no usable final path (winerror={ctypes.get_last_error()})"
+        )
+    return buffer.value
+
+
+def _attribute_tag(handle: int, path: str) -> tuple[int, int]:
+    info = _FileAttributeTagInfo()
+    if not _kernel().GetFileInformationByHandleEx(
+        ctypes.c_void_p(handle), _FILE_ATTRIBUTE_TAG_INFO_CLASS, ctypes.byref(info), ctypes.sizeof(info),
+    ):
+        raise CaptureError(
+            f"cannot read file attributes for {path} "
+            f"(winerror={ctypes.get_last_error()})"
+        )
+    return info.file_attributes, info.reparse_tag
+
+
+def _file_id(handle: int, path: str) -> tuple[int, bytes]:
+    """Return (volume serial, 128-bit file id); the serial is only compared, never validated."""
+    info = _FileIdInfo()
+    if not _kernel().GetFileInformationByHandleEx(
+        ctypes.c_void_p(handle), _FILE_ID_INFO_CLASS, ctypes.byref(info), ctypes.sizeof(info),
+    ):
+        raise CaptureError(
+            f"{path} does not expose a 128-bit file identity (FileIdInfo failed); "
+            "capture requires a file system that reports one, such as NTFS "
+            f"(winerror={ctypes.get_last_error()})"
+        )
+    identity = (info.volume_serial_number, bytes(info.file_id))
+    if identity[1] == _ZERO_FILE_ID:
+        raise CaptureError(
+            f"{path} reports an all-zero 128-bit file identity, which cannot be verified "
+            "as a stable object identity"
+        )
+    return identity
+
+
+def _open_component(component: str, label: str) -> tuple[int, tuple[int, bytes]]:
+    """Open one path component without following reparse points and pin it."""
+    handle = _open_directory_handle(component, label)
+    try:
+        attributes, tag = _attribute_tag(handle, component)
+        if attributes & _REPARSE_POINT:
+            raise CaptureError(
+                f"{label} must not be a reparse point: {component} (tag=0x{tag:08X})"
+            )
+        if not attributes & _FILE_ATTRIBUTE_DIRECTORY:
+            raise CaptureError(f"{label} must be a real directory: {component}")
+        identity = _file_id(handle, component)
+    except BaseException:
+        _close_handle(handle)
+        raise
+    return handle, identity
+
+
+@dataclass(frozen=True)
+class _RootPath:
+    drive: str
+    parts: tuple[str, ...]
+    path: str
+
+
+def _normalize_root_input(root: str | os.PathLike[str]) -> _RootPath:
+    """Validate a user-supplied root without resolving any alias for it.
+
+    abspath is deliberately not used: it silently strips trailing dots/spaces and
+    leans on the process cwd or per-drive cwd. Aliases that would make the
+    normalised string differ from the object actually verified are rejected here;
+    the remaining differences (case, 8.3 names, subst) are absorbed by scanning
+    through the root handle's own final path.
+    """
+    try:
+        raw = os.fspath(root)
+    except TypeError as exc:
+        raise CaptureError(f"workspace root is not a path: {root!r}") from exc
+    if isinstance(raw, bytes):
+        raise CaptureError(f"workspace root must be a text path: {raw!r}")
+    value = raw.replace("/", "\\")
+    if value.upper().startswith(("GLOBALROOT", "\\GLOBALROOT")):
+        raise CaptureError(f"workspace root must not use a GLOBALROOT path: {raw!r}")
+    if value.startswith("\\\\"):
+        raise CaptureError(
+            f"workspace root must not be a UNC, device, or verbatim path: {raw!r}"
+        )
+    if value.startswith("\\??\\"):
+        raise CaptureError(f"workspace root must not use a \\??\\ device path: {raw!r}")
+    drive, tail = os.path.splitdrive(value)
+    if (
+        len(drive) != 2
+        or drive[1] != ":"
+        or not drive[0].isalpha()
+        or not tail.startswith("\\")
+    ):
+        raise CaptureError(
+            f"workspace root must be an absolute drive-letter path (for example D:\\workspace): {raw!r}"
+        )
+    value = re.sub(r"\\{2,}", "\\\\", value)
+    drive, tail = os.path.splitdrive(value)
+    parts = tuple(part for part in tail.split("\\") if part)
+    for part in parts:
+        if part in {".", ".."}:
+            raise CaptureError(
+                f"workspace root must not contain '.' or '..' components: {raw!r}"
+            )
+        if part.endswith(".") or part.endswith(" "):
+            raise CaptureError(
+                f"workspace root must not contain components ending in '.' or a space: {raw!r}"
+            )
+        if ":" in part:
+            raise CaptureError(
+                f"workspace root must not select an alternate data stream: {raw!r}"
+            )
+    return _RootPath(drive=drive, parts=parts, path=os.path.normpath(value))
+
+
+@dataclass
+class RootContext:
+    """A pinned workspace root: verified identity plus the handles that hold it."""
+
+    requested_path: str
+    scan_path: str
+    dos_path: str
+    identity: tuple[int, bytes]
+    _handles: list[int]
+    _closed: bool = False
+
+    def __enter__(self) -> "RootContext":
+        _require_open_context(self)
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        _close_context(self)
+
+
+def _close_context(context: RootContext) -> None:
+    if context._closed:
+        return
+    context._closed = True
+    handles, context._handles = context._handles, []
+    for handle in reversed(handles):
+        try:
+            _close_handle(handle)
+        except OSError:
+            pass
+
+
+def _require_open_context(context: RootContext) -> None:
+    """Reject a context that was closed or that holds no usable pin."""
+    if context._closed:
+        raise CaptureError(
+            "root context is already closed: reopen the workspace root before capturing again"
+        )
+    handles = context._handles
+    if not handles:
+        raise CaptureError(
+            "root context holds no pinned handle: the workspace root is not pinned"
+        )
+    for handle in handles:
+        if handle is None or handle == _INVALID_HANDLE_VALUE:
+            raise CaptureError(
+                "root context holds an invalid handle: the workspace root is not pinned"
+            )
+
+
+def open_root_context(root: str | os.PathLike[str]) -> RootContext:
+    """Open the root and each ancestor, pin them, and verify their identities."""
+    parsed = _normalize_root_input(root)
+    if _drive_type(parsed.drive) == _DRIVE_REMOTE:
+        raise CaptureError(
+            f"workspace root is on a network drive, whose sharing semantics are not supported: {parsed.drive}"
+        )
+    handles: list[int] = []
+    identity: tuple[int, bytes] | None = None
+    try:
+        for index in range(len(parsed.parts) + 1):
+            if index == 0:
+                component = parsed.drive + "\\"
+            else:
+                component = parsed.drive + "\\" + "\\".join(parsed.parts[:index])
+            label = "workspace root" if index == len(parsed.parts) else "workspace path component"
+            handle, identity = _open_component(component, label)
+            handles.append(handle)
+        scan_path = _final_path(handles[-1])
+        if not scan_path.startswith("\\\\?\\"):
+            raise CaptureError(
+                f"workspace root has an unexpected final path form: {scan_path}"
+            )
+        if scan_path.startswith("\\\\?\\UNC\\"):
+            raise CaptureError(
+                f"workspace root resolves to a network path, which is not supported: {scan_path}"
+            )
+        return RootContext(
+            requested_path=str(parsed.path),
+            scan_path=scan_path,
+            dos_path=scan_path[len("\\\\?\\"):],
+            identity=identity,
+            _handles=handles,
+        )
+    except BaseException:
+        for handle in reversed(handles):
+            _close_handle(handle)
+        raise
+
+
+def _assert_root_identity(context: RootContext) -> None:
+    """Assert that the scanned name still resolves to the pinned object, and is still it."""
+    try:
+        handle = _open_directory_handle(context.scan_path, "workspace root")
+        try:
+            # Both readings come from the same handle, opened with
+            # FILE_FLAG_OPEN_REPARSE_POINT, so the attributes describe the pinned
+            # object itself and not whatever a reparse point would resolve to.
+            attributes, tag = _attribute_tag(handle, context.scan_path)
+            identity = _file_id(handle, context.scan_path)
+        finally:
+            _close_handle(handle)
+    except CaptureError as exc:
+        raise CaptureError(
+            f"root identity mismatch: workspace root could not be re-opened after capture: {exc}"
+        ) from exc
+    if attributes & _REPARSE_POINT:
+        raise CaptureError(
+            "workspace root became a reparse point during capture "
+            f"(tag=0x{tag:08X}); the scanned name may resolve outside the workspace"
+        )
+    if identity != context.identity:
+        raise CaptureError(
+            "root identity mismatch: workspace root was replaced during capture"
+        )
+
+
 def capture_workspace(
-    root: str | os.PathLike[str],
+    root: str | os.PathLike[str] | RootContext,
     scope: dict[str, Any],
     capture: dict[str, Any],
     provenance: dict[str, Any],
 ) -> CaptureResult:
     """Capture one Windows workspace without writing to its scanned root."""
-    try:
-        root_path = Path(root).resolve(strict=True)
-        root_before = os.lstat(root_path)
-    except OSError as exc:
-        raise CaptureError(f"workspace root is unavailable: {_detail(exc)}") from exc
-    if _kind(root_path, root_before) != "d":
-        raise CaptureError("workspace root must be a real directory, not a link or reparse point")
+    if isinstance(root, RootContext):
+        return _capture_context(root, scope, capture, provenance)
+    with open_root_context(root) as context:
+        return _capture_context(context, scope, capture, provenance)
+
+
+def _capture_context(
+    context: RootContext,
+    scope: dict[str, Any],
+    capture: dict[str, Any],
+    provenance: dict[str, Any],
+) -> CaptureResult:
+    scan_root = Path(context.scan_path)
+    # The context must still hold its pin before the first scan: a closed or
+    # unpinned context would let the scan run against a name nobody holds.
+    _require_open_context(context)
     matcher = _IgnoreMatcher(scope["ignore"], scope["case"])
     try:
-        with os.scandir(root_path):
+        with os.scandir(scan_root):
             pass
-        entries, issues, ignored_count = _scan_directory(root_path, (), scope, matcher)
+        entries, issues, ignored_count = _scan_directory(scan_root, (), scope, matcher)
     except OSError as exc:
         raise CaptureError(f"workspace root is not enumerable: {_detail(exc)}") from exc
-    try:
-        root_after = os.lstat(root_path)
-    except OSError as exc:
-        raise CaptureError(f"workspace root vanished during capture: {_detail(exc)}") from exc
-    if _stat_signature(root_after) != _stat_signature(root_before):
-        raise CaptureError("workspace root changed during capture")
+    _assert_root_identity(context)
     entries.sort(key=lambda entry: _path_bytes(entry["p"]))
     _check_collisions(entries, scope["case"])
     if not entries and not scope["expect_empty_root"]:
@@ -347,6 +689,14 @@ def capture_workspace(
             "capture and provenance metadata are not protected by root_hash",
             "change detection uses before/after metadata checks and is not a snapshot guarantee",
             "baseline creation does not evaluate baseline trust",
+            "capture pins the root and its ancestor directories with handles that omit FILE_SHARE_DELETE, "
+            "so concurrent renames of those directories are refused while capture runs",
+            "a writer holding FILE_WRITE_DATA can still set a reparse point on a physically empty root, "
+            "because pinning refuses renames and deletes but not that operation",
+            "a reparse point that is still present at the identity check fails the capture, but one set "
+            "and removed entirely inside the scan window is not detected",
+            "workspace roots on file systems that do not report a non-zero 128-bit file identity are rejected "
+            "instead of captured",
         ]
     )
     return CaptureResult(manifest, tuple(issues), ignored_count, limitations)
