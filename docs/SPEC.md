@@ -142,7 +142,11 @@ APRIV must distinguish between properties it has actually checked, properties it
 
 A recovery baseline is a reference state used to evaluate the state observed after rollback.
 
-A baseline is not automatically trustworthy merely because it exists or can be read. Its provenance, capture conditions, integrity protection, completeness, and relevance to the intended recovery point must be evaluated.
+A stored baseline record identifies a baseline that was successfully captured and saved. It MUST reference a readable manifest and MUST include a unique `baseline_id`, the capture completion time, and the declared `recovery_point_id`. When a baseline is created for a task, its record MUST also include an explicit `task_id`. A manually created baseline need not name a task until it is selected for verification.
+
+Every verification request MUST explicitly select one stored baseline through the user or the Host. APRIV MUST NOT infer a baseline from timestamps, recency, or task order. A user MAY select a baseline other than the one originally created for the task; that selection MUST be explicit and recorded, and does not itself establish relevance or any other trust property.
+
+Successful creation establishes availability only; it does not establish trustworthiness. A baseline is not automatically trustworthy merely because it exists or can be read. Its provenance, capture conditions, integrity protection, completeness, and relevance to the intended recovery point must be evaluated.
 
 Possible baseline sources include independently captured snapshots, trusted version histories, protected manifests, database snapshots, or other verifiable records.
 
@@ -259,7 +263,7 @@ What version 0.1.0 actually addresses is narrower than this list, and a report m
 |---|---|---|
 | 1 Incomplete recovery | Tree comparison against the baseline (`MANIFEST.md` §10) | Correct only within the declared scope |
 | 2 Rollback misreports success | Independent capture and comparison, conditional on the C and I levels | C0 and C1 results cannot distinguish a skipped verification from a completed one |
-| 3 Baseline tampering | `root_hash` plus a protected expected value (`MANIFEST.md` §8) | An unprotected reference cannot establish integrity |
+| 3 Baseline tampering | `root_hash` plus a protected expected value (`MANIFEST.md` §8) | An unprotected reference cannot establish integrity; changes to capture or provenance metadata outside the state projection are not covered |
 | 4 Baseline misrepresentation | `recovery_point_id` accepted by the cited policy | The policy may accept the wrong point |
 | 5 Evidence tampering | `manifest_digest`; no signature scheme exists in 0.1.0 | An unsigned report cannot prove its own integrity |
 | 6 Observation interference | Quiescence declaration and change-during-hash detection | Time-based detection is not proof |
@@ -362,6 +366,8 @@ A mandatory gate requires control by a component that can actually prevent or de
 
 APRIV may expose integration interfaces for such controls, but the existence of an interface does not prove that a host has enforced it. Reports and documentation must distinguish voluntary invocation from host-enforced execution control.
 
+A user decision to continue other task work after a baseline capture failure does not create a baseline and does not authorize verification to start without one.
+
 ## 7. Baseline Trust Model
 
 ### 7.1 Trust Is Not Implied by Availability
@@ -384,12 +390,17 @@ Baseline trust should be evaluated across at least these dimensions:
 
 The required dimensions and acceptance criteria may vary by state domain, but the report must identify which dimensions were evaluated and which were not.
 
-Two dimensions have explicit establishment conditions in version 0.1.0:
+The establishment conditions in version 0.1.0 are:
 
-- **Relevance** is established only when the baseline declares a `recovery_point_id` that the cited policy accepts for this verification.
-- **Freshness** is established only when the baseline capture time falls inside the window declared by the policy; freshness is a policy property, not an adapter property.
+- **Provenance:** Provider and identity are recorded and match the source explicitly accepted for this verification.
+- **Capture context:** Capture timing, time source, adapter, and declared execution or quiescence conditions are recorded. Any applicable policy requirement must also be satisfied.
+- **Integrity:** Established only through the protected integrity-reference rules in `MANIFEST.md` §8.
+- **Completeness:** Capture completed for the declared scope, with no undisclosed or unresolved coverage limitation affecting required resources.
+- **Relevance:** The baseline's `recovery_point_id` exactly matches the value explicitly accepted by the user or Host for this verification under the cited policy.
+- **Isolation:** Relevant write paths are declared and the separation required by the cited policy is satisfied.
+- **Freshness:** The baseline capture completion time falls inside the window declared by the policy; freshness is a policy property, not an adapter property.
 
-A dimension without an establishment condition in this version must be reported as not evaluated, and its absence must prevent PASS.
+Explicit selection of a baseline does not itself establish any of these dimensions. A required dimension that is not established must prevent PASS.
 
 ### 7.3 Baseline Protection Mechanisms
 
@@ -416,6 +427,8 @@ The result must be UNKNOWN. A confirmed discrepancy may not be reported against 
 
 A baseline supplied solely by the Agent or rollback mechanism under evaluation must not automatically be considered trustworthy.
 
+Explicit selection of a baseline by a user or Host does not establish its trustworthiness. If required trust properties are unestablished, APRIV MAY perform and retain a diagnostic comparison, but the final verification result MUST be UNKNOWN. Raw differences from such a comparison MUST NOT be presented as confirmed recovery discrepancies or used to produce DRIFT.
+
 ### 7.5 Baseline Capture and Execution Quiescence
 
 A baseline may be invalid for its intended purpose if it is captured while relevant state is changing.
@@ -430,7 +443,9 @@ APRIV must distinguish:
 - **BUSY:** Relevant activity is known to be ongoing.
 - **UNKNOWN:** The system cannot establish whether relevant activity is ongoing or prevent new activity.
 
-Only a quiescence state that satisfies the baseline policy may permit baseline capture. This does not prove that unrelated external resources are idle.
+Only a quiescence state that satisfies the baseline policy may permit a baseline to support PASS. A capture that does not satisfy that policy MAY be retained as a baseline with explicit trust limitations. This does not prove that unrelated external resources are idle.
+
+Baseline capture succeeds only when the baseline record and its referenced manifest have been completely saved and can be read back. A partial, unreadable, or unregistered artifact is not a successfully created baseline. Capture success does not imply that any trust dimension has been established. A capture failure produces no selectable baseline.
 
 ## 8. Architecture and Integration Model
 
@@ -477,7 +492,7 @@ This does not imply survival after operating-system shutdown, process terminatio
 
 The initial verification process includes:
 
-1. **Baseline Acquisition:** Obtain a baseline and evaluate its required trust properties.
+1. **Baseline Acquisition:** Explicitly select an existing, saved, readable baseline and evaluate its required trust properties.
 2. **Scope and Invariant Definition:** Determine the resources to be checked and whether the domain-default invariant set or an explicit list applies (Section 5.3).
 3. **Independence Assessment:** Determine and record the control independence level (C), the isolation-domain level (I), the provenance of the verification policy, and the relevant trust boundaries.
 4. **State Observation:** Independently collect the post-rollback state.
@@ -485,6 +500,10 @@ The initial verification process includes:
 6. **Invariant Evaluation:** Evaluate the observed state against the baseline and recovery invariants.
 7. **Result Classification:** Evaluate the cited policy fields and classify the result as PASS, DRIFT, or UNKNOWN, recording a machine-readable reason.
 8. **Report Generation:** Generate a structured report containing evidence, trust assumptions, independence declarations, and limitations.
+
+Before baseline validation, state observation, or comparison begins, the selected baseline record MUST exist and its referenced manifest MUST be readable. If no baseline was explicitly selected, no such record exists, or the selected manifest cannot be read, APRIV MUST NOT start the verification and MUST NOT emit PASS, DRIFT, or UNKNOWN as a verification outcome. APRIV MAY return an operational error describing the failed precondition.
+
+Once a readable baseline candidate has been selected, schema validation and trust evaluation proceed under the existing rules. An invalid candidate or a candidate whose required trust properties are unestablished produces UNKNOWN; it is not treated as a missing baseline.
 
 If the baseline is invalid, evidence is insufficient, a necessary resource cannot be inspected, or required independence conditions are not met, APRIV must not output PASS.
 
@@ -514,7 +533,7 @@ APRIV cannot reliably determine whether the recovery requirements have been sati
 
 Possible causes include:
 
-- Baseline missing, invalid, or insufficiently trusted.
+- A selected baseline is invalid or insufficiently trusted.
 - Insufficient or conflicting evidence.
 - Resources inaccessible.
 - Incomplete verification coverage.
@@ -534,7 +553,7 @@ The report format should include at least:
 - APRIV and adapter versions.
 - Verification start and end times.
 - Verification scope and coverage.
-- Baseline identifier, recovery-point identifier, provenance, capture time, and trust assessment for each evaluated dimension.
+- Baseline identifier, manifest identifier, associated task, explicit selection source, recovery-point identifier, provenance, capture time, and trust assessment for each evaluated dimension.
 - How the baseline integrity reference is protected (`MANIFEST.md` §8).
 - Observed resources and collection methods.
 - Evaluated recovery invariants.
@@ -674,7 +693,7 @@ Expected result: UNKNOWN if the declared verification scope cannot be fully eval
 
 **Scenario D — Untrusted Baseline**
 
-The baseline is missing, altered, lacks required provenance, or cannot satisfy the declared trust policy.
+A selected baseline is altered, lacks required provenance, or cannot satisfy the declared trust policy. A missing baseline instead prevents verification from starting under Section 9.
 
 Expected result: UNKNOWN, not PASS.
 

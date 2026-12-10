@@ -1,0 +1,45 @@
+{
+  "schema": "apriv-expected-hashes/0.1",
+  "review": "Scope and projection bytes were manually constructed from MANIFEST.md and hashed independently of the apriv package.",
+  "vectors": [
+    {
+      "id": "empty-tree",
+      "scope": {
+        "root_id": "ws-1",
+        "recovery_point_id": "rp-1",
+        "expect_empty_root": true,
+        "follow_symlinks": false,
+        "case": "sensitive",
+        "normalize": "none",
+        "ignore": [],
+        "ignore_mode": "glob-v1"
+      },
+      "entries": [],
+      "scope_hash": "sha256:3992cbea43848dde12f3ca309b663a7b8b4d3fc69990f35361a2a4746b20d61c",
+      "root_hash": "sha256:037aa9d90b0d4720d605411fab975685bd44ccaa98f0ca236c2dec18001024f2"
+    },
+    {
+      "id": "empty-file",
+      "scope": {
+        "root_id": "ws-1",
+        "recovery_point_id": "rp-1",
+        "expect_empty_root": false,
+        "follow_symlinks": false,
+        "case": "sensitive",
+        "normalize": "none",
+        "ignore": [],
+        "ignore_mode": "glob-v1"
+      },
+      "entries": [
+        {
+          "p": "a.txt",
+          "t": "f",
+          "s": 0,
+          "h": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "scope_hash": "sha256:8ba7908d85438cfad492e9ccb25d84772a423f69c9f303c9817481112bd5477b",
+      "root_hash": "sha256:d825b8581b129443a02380aff76ff97aec39c04186d2c3488bf882f18a22ac65"
+    }
+  ]
+}

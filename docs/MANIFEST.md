@@ -183,6 +183,14 @@ An invalid manifest must never be repaired by inference — not by assuming a mi
 
 `capture` and `provenance` are provenance data, deliberately excluded from the state projection. The same tree captured twice produces the same `root_hash`, which is what makes the hash able to answer "is this the same state". Provenance integrity is a separate problem, defined in §8.
 
+### 4.3 Baseline Record and Task Association
+
+A stored baseline record is management metadata separate from the workspace entries. It MUST include a unique `baseline_id`, a readable manifest reference, the capture completion time, and the declared `recovery_point_id`. A baseline created for a task MUST also record an explicit `task_id`; a manually created baseline MAY omit `task_id` until it is selected for verification.
+
+For each verification, the user or Host MUST explicitly select a `baseline_id`, and the report MUST record that selection, its source (`user` or `host`), and the associated task when one applies. A user MAY select another existing baseline instead of the one originally created for the task. Selection does not establish relevance or any other trust property.
+
+Baseline-record and task-association metadata are not workspace entries and do not change the state projection or `root_hash`.
+
 ---
 
 ## 5. Canonical Serialization (`apriv-canon/0.1`)
@@ -238,7 +246,7 @@ Version 0.1.0 permits `sha256` only. `hash_alg` MUST be `sha256`, and entry hash
 
 ### 6.5 What the Root Hash Proves
 
-It proves that the manifest has not changed since capture, provided the expected value is itself protected (§8). It does not prove the manifest covers the whole workspace, that capture was quiescent, or that the baseline represents the intended recovery point.
+It proves that the state projection has not changed since capture, provided the expected value is itself protected (§8). It does not by itself prove that capture or provenance metadata is unchanged, that the manifest covers the whole workspace, that capture was quiescent, or that the baseline represents the intended recovery point.
 
 ---
 
@@ -267,7 +275,9 @@ Ignore patterns exist to keep the question stable across runs, not to hide state
 | Protected inside, separated | The expected value lives in a store separated by identity or privilege, with no write path for the evaluated party | Integrity can be established if the separation is declared |
 | Unprotected | The expected value lives where the evaluated party could write it | Integrity MUST be reported as not established |
 
-A manifest may be unsigned. Version 0.1.0 defines no signature scheme, and this profile does not require one. What it requires is that an unsigned or otherwise unprotected manifest be treated as unprotected: under the default policy (`POLICY.md` §4) it cannot support PASS, and the report must say why.
+A manifest may be unsigned. Version 0.1.0 defines no signature scheme, and this profile does not require one. An unsigned manifest MAY establish integrity when its expected `root_hash` is protected from the evaluated party. An unsigned manifest without such protection is unprotected for this purpose and cannot support PASS where the policy requires a protected integrity reference.
+
+The protected reference in this version covers `root_hash` only. Because `capture` and `provenance` are excluded from the state projection (§4.2), this mechanism does not detect every change to that metadata. This is a known limitation: a report MUST NOT claim whole-document integrity based only on a protected `root_hash`. `manifest_digest` identifies the whole document, but version 0.1.0 does not require a protected expected `manifest_digest`.
 
 This is the minimum credible loop, not a key-management design. Signature schemes and anchoring services are open questions (§14).
 
@@ -301,7 +311,9 @@ Whole-tree equality is enough to exercise the verification workflow, the evidenc
 
 ## 10. Comparison Algorithm
 
-Inputs: baseline manifest `B` and observed manifest `O`, both valid per §3.3.
+Inputs: a selected baseline manifest candidate `B` and an observed manifest candidate `O`. Both MUST be validated per §3.3 before entry comparison.
+
+`B` MUST belong to a baseline record explicitly selected for this verification and MUST be readable. If no baseline was selected, its record does not exist, or its manifest cannot be read, comparison MUST NOT start and APRIV MUST NOT emit a verification outcome. A readable but invalid `B` remains subject to `invalid_manifest` under §10.1 rather than being treated as a missing baseline.
 
 ### 10.1 Preconditions
 
@@ -402,6 +414,7 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
     "limitations": []
   },
   "baseline": {
+    "baseline_id": "bl-0001", "task_id": "task-0001", "selected_by": "user",
     "manifest_id": "…", "root_hash": "sha256:…", "manifest_digest": "sha256:…",
     "scope_hash": "sha256:…", "validated": true,
     "dimensions": { "provenance": "established", "capture_context": "established",
@@ -421,6 +434,8 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
   "result_reason": "…"
 }
 ```
+
+`baseline_id` identifies the selected stored baseline record. `selected_by` is `user` or `host`. `task_id` records the task associated with this verification when one applies; it MAY be `null` for a manually selected baseline with no task association. These fields record selection and association only and do not establish baseline trust.
 
 `result_reason` is a stable machine-readable token from the tables in §10.1 and §10.4, so that two implementations can compare outcomes without parsing prose.
 
@@ -479,7 +494,7 @@ Unless a fixture states otherwise, each fixture is executed against this harness
 | F24-ignore-changed | scope `ignore:["*.tmp"]` | scope `ignore:["*.tmp","*.log"]` | `cap; cap with edited policy scope; ver` | UNKNOWN `scope_mismatch` | D |
 | F25-invalid-utf8-name | `f:<invalid byte 0xFF>.txt="1"` | same | `cap; cap; ver` | UNKNOWN `coverage_gap`, path recorded escaped | C |
 | F26-normalize-collision | `f:a\u0301.txt="1"`, `f:\u00e1.txt="2"`, `normalize:nfc` | same | `cap; cap; ver` | UNKNOWN `ambiguous` — two paths collapse | C |
-| F27-root-missing | root deleted before capture | — | `cap` on a missing root | Capture fails, no manifest, verification UNKNOWN `invalid_manifest` | D |
+| F27-root-missing | root deleted before capture | — | `cap` on a missing root | Capture fails, no manifest; verification does not start | D |
 | F28-no-levels-declared | valid trees, report omits C and I | — | `cap; cap; ver` with an incomplete report | UNKNOWN `control_level`, `isolation_level` | D |
 
 Mapping to `SPEC.md` §14.1 scenarios: A → F01–F04, F06, F08, F16a, F19, F21, F22; B → F05, F10–F12, F15, F17, F18, F23; C → F07, F09, F16b, F20, F25, F26; D → F13, F14, F24, F27, F28; E → requires a tampering harness outside `SPEC.md` §14.1's declared scope and is recorded as not covered in 0.1.0 conformance; F → concurrency fixture is not included in 0.1.0 conformance and is recorded as not covered.

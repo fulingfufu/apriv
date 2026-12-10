@@ -65,9 +65,9 @@ A policy instance is a JSON object with the fields defined in §2. It is validat
 | `min_control_level` | enum | yes | `C0`–`C3`. A declared C below this value prevents PASS. |
 | `min_isolation_level` | enum | yes | `I0`–`I2`. Same effect. |
 | `max_coverage_gaps` | integer or `null` | yes | Maximum number of coverage gaps permitted in a PASS. `0` means none; `null` means any number is permitted. Any gap always appears in the report regardless. |
-| `allow_unsigned_baseline` | boolean | yes | If `false`, a baseline whose integrity reference is not protected cannot support PASS (§8 of `MANIFEST.md`). |
+| `allow_unsigned_baseline` | boolean | yes | If `false`, a baseline whose integrity reference is not protected cannot support PASS (§8 of `MANIFEST.md`). An unsigned baseline with a protected expected `root_hash` is not prohibited merely because it has no digital signature. |
 | `require_quiescent` | boolean | yes | If `true`, both manifests must declare `QUIESCENT`. |
-| `require_recovery_point` | boolean | yes | If `true`, the baseline must declare a `recovery_point_id` accepted by this policy. |
+| `require_recovery_point` | boolean | yes | If `true`, the baseline must declare a `recovery_point_id` accepted for this verification under this policy. Recovery-point acceptance is distinct from task association and from explicit baseline selection. |
 | `require_protected_integrity_reference` | boolean | yes | If `true`, the expected `root_hash` value must be held outside the evaluated party's write path. |
 | `allow_self_authored_pass` | boolean | yes | If `false`, a policy whose `author_relation` is `evaluated_party` cannot yield PASS. |
 | `invariant_set` | enum | yes | `domain_default`, `explicit`, or `both`. Governs which invariant set is applied (§10 of `MANIFEST.md`). |
@@ -90,7 +90,7 @@ A policy instance is valid only if all of the following hold:
 - `freshness_window_seconds` is a positive integer or `null`.
 - `hash_algorithms` contains only values permitted for this schema version.
 
-An invalid policy prevents any verification from producing PASS. The result is UNKNOWN with the reason `invalid_policy`.
+An invalid policy prevents any started verification from producing PASS. Once the baseline start precondition in `SPEC.md` §9 is satisfied, the result is UNKNOWN with the reason `invalid_policy`.
 
 ---
 
@@ -101,7 +101,7 @@ An invalid policy prevents any verification from producing PASS. The result is U
 Its choices are deliberately strict, because the alternative — a permissive default — would let an implementation reach PASS without establishing anything:
 
 - `min_control_level: C2` and `min_isolation_level: I1` mean a self-reported result or a shared privilege domain cannot reach PASS.
-- `allow_unsigned_baseline: false` and `require_protected_integrity_reference: true` mean tampering with capture metadata cannot silently support PASS.
+- `allow_unsigned_baseline: false` and `require_protected_integrity_reference: true` require the expected `root_hash` to be protected. This covers the state projection only; capture and provenance metadata outside that projection are a known limitation and MUST NOT be described as protected by `root_hash` alone (`MANIFEST.md` §4.2 and §8).
 - `max_coverage_gaps: 0` means an unreadable path blocks PASS rather than being averaged out.
 - `allow_self_authored_pass: false` means a policy written by the evaluated party produces UNKNOWN for assurance purposes.
 
@@ -111,7 +111,9 @@ A stricter policy is permitted and is the normal way to raise assurance. A loose
 
 ## 5. How PASS References Policy
 
-Every PASS must cite the policy instance and the fields the conclusion depends on. The following table is the binding mapping.
+Every PASS must cite the policy instance and the fields the conclusion depends on. No policy can waive the verification-start requirement for an explicitly selected, existing, saved, readable baseline, and no policy can create a baseline after capture has failed.
+
+The following table is the binding mapping.
 
 | Policy field | If not satisfied | Result |
 |---|---|---|
@@ -121,7 +123,7 @@ Every PASS must cite the policy instance and the fields the conclusion depends o
 | `require_recovery_point: true` and no accepted `recovery_point_id` | PASS prohibited | `UNKNOWN`, reason `relevance` |
 | `freshness_window_seconds` set and capture older than window | PASS prohibited | `UNKNOWN`, reason `freshness` |
 | `require_protected_integrity_reference: true` and reference unprotected | PASS prohibited | `UNKNOWN`, reason `integrity_reference` |
-| `allow_unsigned_baseline: false` and manifest unsigned | PASS prohibited | `UNKNOWN`, reason `unsigned_baseline` |
+| `allow_unsigned_baseline: false` and manifest unsigned without a protected integrity reference | PASS prohibited | `UNKNOWN`, reason `unsigned_baseline` |
 | declared C below `min_control_level` | PASS prohibited | `UNKNOWN`, reason `control_level` |
 | declared I below `min_isolation_level` | PASS prohibited | `UNKNOWN`, reason `isolation_level` |
 | `require_quiescent: true` and either manifest not `QUIESCENT` | PASS prohibited | `UNKNOWN`, reason `quiescence` |
