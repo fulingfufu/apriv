@@ -10,7 +10,6 @@ import stat
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from .manifest import build_manifest
@@ -132,49 +131,6 @@ class _IgnoreMatcher:
             rule.subtree and rule.direct_expression.fullmatch(self._target(path, rule))
             for rule in self._rules
         )
-
-
-def _kind(path: Path, metadata: os.stat_result) -> str:
-    """Path-based classification kept only for the ignored-descendant counter.
-
-    The scanned tree no longer uses it: entries are classified from the
-    attributes and tag a pinned directory handle reported. This function and
-    ``_count_ignored_descendants`` still re-resolve paths and are scheduled to
-    move onto handles in the third P0-2 slice.
-    """
-    mode = metadata.st_mode
-    if stat.S_ISLNK(mode):
-        return "l"
-    attributes = getattr(metadata, "st_file_attributes", 0)
-    if attributes & _REPARSE_POINT:
-        return "o"
-    if stat.S_ISDIR(mode):
-        return "o" if os.path.ismount(path) else "d"
-    if stat.S_ISREG(mode):
-        return "f"
-    return "o"
-
-
-def _is_real_directory(path: Path) -> bool:
-    try:
-        metadata = os.lstat(path)
-    except OSError:
-        return False
-    return _kind(path, metadata) == "d"
-
-
-def _count_ignored_descendants(path: Path) -> int:
-    count = 0
-    try:
-        with os.scandir(path) as children:
-            for child in children:
-                count += 1
-                child_path = Path(child.path)
-                if _is_real_directory(child_path):
-                    count += _count_ignored_descendants(child_path)
-    except OSError as exc:
-        raise CaptureError(f"cannot count ignored paths under {path}: {_detail(exc)}") from exc
-    return count
 
 
 class _UnstableFile(Exception):
@@ -1150,6 +1106,63 @@ def _descend(
     return result
 
 
+def _count_ignored_subtree(
+    child_path: str,
+    relative: str,
+    record: _Enumerated,
+    directory_serial: int,
+) -> int:
+    """Count every descendant of a pruned ignored directory from pinned handles.
+
+    The subtree is excluded by declaration, so its content is never opened or
+    read: only directory handles are opened, and files, links, junctions and
+    other reparse points are counted from the entries their parent reported.
+    The same rules as the manifest scan apply to what is opened: the object is
+    verified against the parent's enumeration record, and any directory whose
+    entries cannot be enumerated fails the capture, because a count that is
+    silently short cannot be told apart from a complete one.
+    """
+    try:
+        handle = _open_child(
+            child_path, relative, _DIRECTORY_LIST_ACCESS | _ATTRIBUTE_ACCESS,
+        )
+    except _Unreadable as exc:
+        raise CaptureError(
+            f"cannot count ignored paths under {relative}: {exc.detail}"
+        ) from exc
+    try:
+        attributes, tag, identity = _verify_child(
+            handle, child_path, record, directory_serial,
+        )
+        if tag or attributes & _REPARSE_POINT:
+            raise CaptureError(
+                f"a reparse point was set on ignored directory {relative} before it was counted "
+                f"(tag=0x{tag:08X})"
+            )
+        try:
+            records = _enumerate_directory(handle, child_path)
+        except _Unreadable as exc:
+            raise CaptureError(
+                f"cannot count ignored paths under {relative}: {exc.detail}"
+            ) from exc
+        total = len(records)
+        for child in records:
+            if child.file_attributes & _REPARSE_POINT:
+                # Links, junctions and volume mount points are counted, never followed.
+                continue
+            if not child.file_attributes & _FILE_ATTRIBUTE_DIRECTORY:
+                continue
+            total += _count_ignored_subtree(
+                _child_path(child_path, child.name),
+                f"{relative}/{child.name}",
+                child,
+                identity[0],
+            )
+    finally:
+        _close_handle(handle)
+    return total
+
+
 def _scan_directory(
     handle: int,
     path: str,
@@ -1181,7 +1194,11 @@ def _scan_directory(
             if reparse or not is_directory:
                 continue
             if matcher.prunes(relative, is_directory):
-                ignored_count += _count_ignored_descendants(Path(child_path))
+                # The pruned directory itself is counted by the line above; its
+                # descendants are counted from its own verified handle.
+                ignored_count += _count_ignored_subtree(
+                    child_path, relative, record, before.identity[0],
+                )
                 continue
         if reparse:
             entry, issue = _capture_reparse_point(
@@ -1335,9 +1352,11 @@ def _capture_context(
             "junctions and unrecognized tags are recorded as unsupported and are not descended into",
             "capture also opens each inspected object without FILE_SHARE_DELETE, so concurrent deletes "
             "or renames of those objects are refused while they are being inspected",
-            "the count of ignored descendants is still produced by path-based scanning "
-            "(os.scandir, os.lstat, os.path.ismount), so ignored_path_count may be inaccurate; this affects "
-            "the declared exclusion count only and is not a channel for capturing ignored file content",
+            "the count of ignored descendants is produced by enumerating pinned directory handles "
+            "with the same 128-bit identity check as the manifest entries, and no ignored file is "
+            "opened or read for content; the count is not covered by root_hash and is not "
+            "stability-checked, so a subtree that changes while it is counted can be counted "
+            "inaccurately; it remains a declared exclusion count, not integrity evidence",
             "file content is read from the same handle whose 128-bit file identity was compared "
             "with the directory enumeration, so a file that is deleted and replaced cannot be "
             "hashed in place of the enumerated object",

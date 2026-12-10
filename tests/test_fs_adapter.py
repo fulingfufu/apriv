@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,25 @@ def _same_location(candidate: object, expected: Path) -> bool:
     if value.startswith("\\\\?\\"):
         value = value[4:]
     return os.path.normcase(os.path.normpath(value)) == os.path.normcase(os.path.normpath(str(expected)))
+
+
+def _rename_with_retry(source: Path, destination: Path, timeout: float = 5.0) -> None:
+    """Rename a directory, retrying briefly while Windows releases transient handles.
+
+    A handle that lacks FILE_SHARE_DELETE makes the rename fail with a sharing
+    violation, so this helper only absorbs short-lived handles held by other
+    processes (indexers, antivirus). It never turns a persistent refusal into a
+    pass: after ``timeout`` seconds the original error is raised.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.rename(source, destination)
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def test_files_directories_empty_directory_and_binary_content(tmp_path: Path) -> None:
@@ -1095,28 +1115,360 @@ def test_ignored_directory_that_cannot_be_opened_fails_closed(
         _capture_root(tmp_path, ignore=["sub"])
 
 
-def test_pruned_ignored_directory_is_never_opened_or_enumerated(
+def _inside(root: Path, candidate: object) -> bool:
+    """True when a path (possibly verbatim) lies at or under ``root``."""
+    try:
+        value = os.fspath(candidate)
+    except TypeError:
+        return False
+    if not isinstance(value, str):
+        return False
+    if value.startswith("\\\\?\\"):
+        value = value[4:]
+    value = os.path.normcase(os.path.normpath(value))
+    root_text = os.path.normcase(os.path.normpath(str(root)))
+    return value == root_text or value.startswith(root_text + os.sep)
+
+
+def test_pruned_ignored_subtree_is_counted_through_handle_enumeration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A pruned subtree is not descended into, so no ignored directory error arises."""
+    """A pruned subtree produces no manifest entries, but is counted from handles."""
     (tmp_path / "keep.txt").write_bytes(b"keep")
     sub = tmp_path / "sub"
     sub.mkdir()
     (sub / "a.txt").write_bytes(b"a")
     (sub / "nested").mkdir()
     (sub / "nested" / "x.js").write_bytes(b"x")
-    seen: list[str] = []
+    enumerated: list[str] = []
     original = fs._enumerate_directory
 
     def spy(handle: int, label: str) -> list[object]:
-        seen.append(label)
+        enumerated.append(label)
         return original(handle, label)
 
     monkeypatch.setattr(fs, "_enumerate_directory", spy)
     result = _capture_root(tmp_path, ignore=["sub/"])
-    assert not any(_same_location(label, sub) for label in seen)
+    assert any(_same_location(label, sub) for label in enumerated)
+    assert any(_same_location(label, sub / "nested") for label in enumerated)
     assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
     assert result.ignored_path_count == 4
+
+
+def test_ignored_counting_never_uses_path_scanning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3: the ignored count must not fall back to os.scandir, os.lstat or ismount."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_bytes(b"a")
+    (sub / "deep").mkdir()
+    (sub / "deep" / "b.txt").write_bytes(b"b")
+    used: list[str] = []
+
+    def guard(name: str, original: object):
+        def checked(target: object, *args: object, **kwargs: object) -> object:
+            if _inside(tmp_path, target):
+                used.append(name)
+                raise AssertionError(f"{name} was used for a path inside the workspace")
+            return original(target, *args, **kwargs)
+        return checked
+
+    monkeypatch.setattr(fs.os, "scandir", guard("os.scandir", os.scandir))
+    monkeypatch.setattr(fs.os, "lstat", guard("os.lstat", os.lstat))
+    monkeypatch.setattr(fs.os.path, "ismount", guard("os.path.ismount", os.path.ismount))
+    result = _capture_root(tmp_path, ignore=["sub/"])
+    assert used == []
+    assert result.ignored_path_count == 4
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+
+
+def test_ignored_count_matches_the_tree_walk(tmp_path: Path) -> None:
+    """S3: the counted descendants equal an independent walk of the pruned subtree.
+
+    Scope limit: ``os.walk`` follows junctions on Windows, so this oracle is only
+    valid for a tree without reparse points, which is what this test builds. It
+    must not be reused for trees that may contain junctions.
+    """
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "a.txt").write_bytes(b"a")
+    (ignored / "empty").mkdir()
+    nested = ignored / "nested"
+    nested.mkdir()
+    (nested / "b.bin").write_bytes(b"b" * 10)
+    (nested / "deeper").mkdir()
+    (nested / "deeper" / "c.txt").write_bytes(b"c")
+    expected_descendants = sum(len(files) + len(dirs) for _, dirs, files in os.walk(ignored))
+    result = _capture_root(tmp_path, ignore=["ignored/"])
+    assert result.ignored_path_count == 1 + expected_descendants
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+
+
+def test_junction_inside_a_pruned_subtree_is_counted_but_not_followed(tmp_path: Path) -> None:
+    """S3: a junction is one counted entry; its target is not counted through it."""
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "inside.txt").write_bytes(b"inside")
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "file.txt").write_bytes(b"f")
+    junction = ignored / "junction"
+    _make_junction(junction, target)
+
+    result = _capture_root(tmp_path, ignore=["ignored/"])
+    assert result.ignored_path_count == 3     # ignored itself + file.txt + junction
+    entries = [entry["p"] for entry in result.manifest["entries"]]
+    assert entries == ["keep.txt", "target", "target/inside.txt"]
+    assert "ignored" not in entries
+
+
+def test_pruned_subtree_that_disappears_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3: the subtree that must be counted cannot be allowed to vanish silently."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "a.txt").write_bytes(b"a")
+    real = fs._kernel()
+
+    class Vanishing:
+        def __getattr__(self, name: str) -> object:
+            return getattr(real, name)
+
+        def CreateFileW(self, path: object, access: int, share: int, security: object,
+                        disposition: int, flags: int, template: object) -> int:
+            if str(path).endswith("\\ignored"):
+                ctypes.set_last_error(2)
+                return _INVALID_HANDLE_VALUE
+            return real.CreateFileW(path, access, share, security, disposition, flags, template)
+
+    monkeypatch.setattr(fs, "_kernel", lambda: Vanishing())
+    with pytest.raises(CaptureError, match="disappeared"):
+        _capture_root(tmp_path, ignore=["ignored/"])
+
+
+def test_pruned_subtree_that_cannot_be_enumerated_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3: a refused enumeration of the subtree must fail the capture, not shorten the count."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "a.txt").write_bytes(b"a")
+    original = fs._enumerate_directory
+
+    def deny(handle: int, label: str) -> list[object]:
+        if _same_location(label, ignored):
+            raise fs._Unreadable("denied", "simulated Windows access denied")
+        return original(handle, label)
+
+    monkeypatch.setattr(fs, "_enumerate_directory", deny)
+    with pytest.raises(CaptureError, match="cannot count ignored paths"):
+        _capture_root(tmp_path, ignore=["ignored/"])
+
+
+def test_pruned_subtree_identity_mismatch_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3: the counted subtree must be the object the parent enumeration reported."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "a.txt").write_bytes(b"a")
+    original = fs._file_id
+
+    def drifting(handle: int, path: str) -> tuple[int, bytes]:
+        if _same_location(path, ignored):
+            return (11, b"\xff" * 16)
+        return original(handle, path)
+
+    monkeypatch.setattr(fs, "_file_id", drifting)
+    with pytest.raises(CaptureError, match="identity mismatch"):
+        _capture_root(tmp_path, ignore=["ignored/"])
+
+
+def test_ignored_files_are_never_opened_or_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3: counting opens directories only; ignored files are neither opened nor read."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "secret.bin").write_bytes(b"secret")
+    (ignored / "nested").mkdir()
+    (ignored / "nested" / "more.bin").write_bytes(b"more")
+    opened: list[tuple[str, int]] = []
+    read_labels: list[str] = []
+    original_open = fs._open_child
+    original_read = fs._read_bytes
+
+    def open_spy(path: str, label: str, access: int) -> int:
+        opened.append((os.fspath(path), access))
+        return original_open(path, label, access)
+
+    def read_spy(handle: int, buffer: object, wanted: int, label: str) -> int:
+        read_labels.append(label)
+        return original_read(handle, buffer, wanted, label)
+
+    monkeypatch.setattr(fs, "_open_child", open_spy)
+    monkeypatch.setattr(fs, "_read_bytes", read_spy)
+    result = _capture_root(tmp_path, ignore=["ignored/"])
+    assert result.ignored_path_count == 4
+    ignored_opens = [access for path, access in opened if _inside(ignored, path)]
+    assert ignored_opens == [fs._DIRECTORY_LIST_ACCESS | fs._ATTRIBUTE_ACCESS,
+                             fs._DIRECTORY_LIST_ACCESS | fs._ATTRIBUTE_ACCESS]
+    assert not any(_inside(ignored, label) for label in read_labels)
+
+
+def test_ignored_subtree_content_does_not_change_root_hash(tmp_path: Path) -> None:
+    """S3: ignored content stays out of the projection while the count follows it."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    (ignored / "a.bin").write_bytes(b"a")
+    first = _capture_root(tmp_path, ignore=["ignored/"])
+    (ignored / "added.bin").write_bytes(b"added")
+    (ignored / "nested").mkdir()
+    second = _capture_root(tmp_path, ignore=["ignored/"])
+    assert first.manifest["root_hash"] == second.manifest["root_hash"]
+    assert first.manifest["entries"] == second.manifest["entries"]
+    assert first.ignored_path_count == 2      # ignored itself + a.bin
+    assert second.ignored_path_count == 4     # ignored + a.bin + added.bin + nested
+
+
+def test_nested_failure_inside_a_pruned_subtree_fails_closed_and_releases_handles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3 P1-1: a failure below the pruned root must unwind the recursion and close every handle."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    ignored = tmp_path / "ignored"
+    ignored.mkdir()
+    nested = ignored / "nested"
+    nested.mkdir()
+    (nested / "a.txt").write_bytes(b"a")
+    original = fs._enumerate_directory
+
+    def deny(handle: int, label: str) -> list[object]:
+        if _same_location(label, nested):
+            raise fs._Unreadable("denied", "simulated Windows access denied")
+        return original(handle, label)
+
+    monkeypatch.setattr(fs, "_enumerate_directory", deny)
+    with pytest.raises(CaptureError, match="cannot count ignored paths under ignored/nested"):
+        _capture_root(tmp_path, ignore=["ignored/"])
+
+    # This assertion relies on the capture's own handles: they are opened without
+    # FILE_SHARE_DELETE (a shared-mode property of the source, not of this test),
+    # so Windows refuses to rename the directory while any of them is still open.
+    # A short bounded retry absorbs transient handles held by other processes and
+    # still fails if a handle leaked from the capture.
+    _rename_with_retry(nested, ignored / "nested-renamed")
+    _rename_with_retry(ignored, tmp_path / "ignored-renamed")
+    assert (tmp_path / "ignored-renamed" / "nested-renamed" / "a.txt").is_file()
+
+
+def test_pruned_directory_that_is_a_junction_is_counted_once_and_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3 P1-2: a junction matching a subtree pattern is counted, never opened for counting."""
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "inside.txt").write_bytes(b"inside")
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    junction = tmp_path / "sub"
+    _make_junction(junction, target)
+    counted: list[str] = []
+    original_count = fs._count_ignored_subtree
+
+    def spy(path: str, relative: str, record: object, serial: int) -> int:
+        counted.append(relative)
+        return original_count(path, relative, record, serial)
+
+    monkeypatch.setattr(fs, "_count_ignored_subtree", spy)
+    try:
+        result = _capture_root(tmp_path, ignore=["sub/"])
+    finally:
+        # Remove the link itself so the temporary-tree cleanup cannot walk into
+        # the target through the reparse point.
+        if os.path.lexists(junction):
+            os.rmdir(junction)
+    assert counted == [], "a pruned junction must not enter the counting function"
+    assert result.ignored_path_count == 1      # the junction itself only
+    assert [entry["p"] for entry in result.manifest["entries"]] == [
+        "keep.txt", "target", "target/inside.txt",
+    ]
+    assert not result.issues
+
+
+def test_empty_pruned_directory_counts_only_itself(tmp_path: Path) -> None:
+    """S3 P2: an empty pruned directory adds exactly one to the count."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    (tmp_path / "empty").mkdir()
+    result = _capture_root(tmp_path, ignore=["empty/"])
+    assert result.ignored_path_count == 1
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+
+
+def test_file_matching_a_subtree_pattern_is_counted_once_without_recursion(
+    tmp_path: Path,
+) -> None:
+    """S3 P2: `sub/` matching a plain file counts it once; only directories are descended."""
+    (tmp_path / "sub").write_bytes(b"submatched")
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    result = _capture_root(tmp_path, ignore=["sub/"])
+    assert result.ignored_path_count == 1
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+
+
+def test_ignored_file_outside_a_pruned_subtree_is_never_opened_or_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3 P2: an ignored file is counted from its parent entry, never opened or read."""
+    ignored_file = tmp_path / "secret.log"
+    ignored_file.write_bytes(b"secret")
+    keep = tmp_path / "keep.txt"
+    keep.write_bytes(b"keep")
+    opened: list[str] = []
+    read_labels: list[str] = []
+    original_open = fs._open_child
+    original_read = fs._read_bytes
+
+    def open_spy(path: str, label: str, access: int) -> int:
+        opened.append(os.fspath(path))
+        return original_open(path, label, access)
+
+    def read_spy(handle: int, buffer: object, wanted: int, label: str) -> int:
+        read_labels.append(label)
+        return original_read(handle, buffer, wanted, label)
+
+    monkeypatch.setattr(fs, "_open_child", open_spy)
+    monkeypatch.setattr(fs, "_read_bytes", read_spy)
+    result = _capture_root(tmp_path, ignore=["*.log"])
+    assert result.ignored_path_count == 1
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+    # Positive control: the captured file is observed by both spies, so the
+    # negative assertions below cannot pass on an inert spy.
+    assert any(_same_location(path, keep) for path in opened)
+    assert any(_same_location(label, keep) for label in read_labels)
+    # Negative: the ignored file is neither opened nor read for content.
+    assert not any(_same_location(path, ignored_file) for path in opened)
+    assert not any(_same_location(label, ignored_file) for label in read_labels)
+
+
+def test_limitations_disclose_the_ignored_count_boundaries(tmp_path: Path) -> None:
+    """S3 P2-2: the declared limits of ignored_path_count must stay in the limitations text."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    result = _capture_root(tmp_path, ignore=["nothing/"])
+    text = " ".join(result.limitations)
+    assert "no ignored file is opened or read for content" in text
+    assert "not covered by root_hash" in text
+    assert "not stability-checked" in text
+    assert "declared exclusion count, not integrity evidence" in text
 
 
 def test_denial_inside_an_ignored_subtree_is_still_a_coverage_gap(
