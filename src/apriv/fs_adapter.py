@@ -1085,8 +1085,18 @@ def _scan_directory(
                 )
             except _Unreadable as exc:
                 if ignored:
+                    # An ignored directory has no manifest entry, so its
+                    # observation cannot be carried as ``obs``. If its children
+                    # cannot be enumerated, any non-ignored descendants it holds
+                    # would silently disappear from the manifest while the only
+                    # remaining record would be the ignored-path count. That is
+                    # an unexpressible coverage gap, so the capture fails closed.
+                    # Ignored files, ignored reparse points and pruned ignored
+                    # subtrees never reach this branch: they are not descended
+                    # into, so their failures are handled by their own paths.
                     raise CaptureError(
-                        f"cannot enumerate ignored directory {relative}: {exc.detail}"
+                        f"cannot enumerate ignored directory {relative}, so any non-ignored "
+                        f"descendants it contains would be missing from the manifest: {exc.detail}"
                     ) from exc
                 entries.append({"p": relative, "t": "d", "obs": exc.observation})
                 issues.append(CollectionIssue(relative, exc.observation, exc.detail))
@@ -1207,6 +1217,9 @@ def _capture_context(
             "junctions and unrecognized tags are recorded as unsupported and are not descended into",
             "capture also opens each inspected object without FILE_SHARE_DELETE, so concurrent deletes "
             "or renames of those objects are refused while they are being inspected",
+            "the count of ignored descendants is still produced by path-based scanning "
+            "(os.scandir, os.lstat, os.path.ismount), so ignored_path_count may be inaccurate; this affects "
+            "the declared exclusion count only and is not a channel for capturing ignored file content",
             "file content is still read through the path of a verified entry in this implementation stage, "
             "so the content hash is not yet bound to the verified file handle",
         ]

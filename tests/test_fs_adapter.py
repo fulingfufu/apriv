@@ -1006,3 +1006,113 @@ def test_reparse_point_set_on_an_enumerated_directory_is_detected(
     finally:
         if os.lstat(sub).st_file_attributes & fs._REPARSE_POINT:
             _clear_junction(sub)
+
+
+def test_object_that_disappears_after_enumeration_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2: an enumerated object that is gone when opened is an identity contradiction."""
+    (tmp_path / "a.txt").write_bytes(b"a")
+    real = fs._kernel()
+
+    class Vanishing:
+        def __getattr__(self, name: str) -> object:
+            return getattr(real, name)
+
+        def CreateFileW(self, path: object, access: int, share: int, security: object,
+                        disposition: int, flags: int, template: object) -> int:
+            if str(path).endswith("a.txt") and access == fs._ATTRIBUTE_ACCESS:
+                ctypes.set_last_error(2)
+                return _INVALID_HANDLE_VALUE
+            return real.CreateFileW(path, access, share, security, disposition, flags, template)
+
+    monkeypatch.setattr(fs, "_kernel", lambda: Vanishing())
+    with pytest.raises(CaptureError, match="disappeared"):
+        _capture_root(tmp_path)
+
+
+def test_ignored_directory_that_cannot_be_enumerated_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A descended ignored directory has no entry to carry a gap for its children."""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "keep.txt").write_bytes(b"keep")
+    original = fs._enumerate_directory
+
+    def deny(handle: int, label: str) -> list[object]:
+        if _same_location(label, sub):
+            raise fs._Unreadable("denied", "simulated Windows access denied")
+        return original(handle, label)
+
+    monkeypatch.setattr(fs, "_enumerate_directory", deny)
+    with pytest.raises(CaptureError, match=r"ignored directory sub.*missing from the manifest"):
+        _capture_root(tmp_path, ignore=["sub"])
+
+
+def test_ignored_directory_that_cannot_be_opened_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A descended ignored directory that cannot be opened hides its children the same way."""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "keep.txt").write_bytes(b"keep")
+    original = fs._open_child
+
+    def deny(path: str, label: str, access: int) -> int:
+        if label == "sub":
+            raise fs._Unreadable("denied", "simulated Windows access denied")
+        return original(path, label, access)
+
+    monkeypatch.setattr(fs, "_open_child", deny)
+    with pytest.raises(CaptureError, match=r"ignored directory sub.*missing from the manifest"):
+        _capture_root(tmp_path, ignore=["sub"])
+
+
+def test_pruned_ignored_directory_is_never_opened_or_enumerated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pruned subtree is not descended into, so no ignored directory error arises."""
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_bytes(b"a")
+    (sub / "nested").mkdir()
+    (sub / "nested" / "x.js").write_bytes(b"x")
+    seen: list[str] = []
+    original = fs._enumerate_directory
+
+    def spy(handle: int, label: str) -> list[object]:
+        seen.append(label)
+        return original(handle, label)
+
+    monkeypatch.setattr(fs, "_enumerate_directory", spy)
+    result = _capture_root(tmp_path, ignore=["sub/"])
+    assert not any(_same_location(label, sub) for label in seen)
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+    assert result.ignored_path_count == 4
+
+
+def test_denial_inside_an_ignored_subtree_is_still_a_coverage_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2 denial classification survives inside a descended ignored directory."""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    blocked = sub / "blocked"
+    blocked.mkdir()
+    (sub / "keep.txt").write_bytes(b"keep")
+    original = fs._enumerate_directory
+
+    def deny(handle: int, label: str) -> list[object]:
+        if _same_location(label, blocked):
+            raise fs._Unreadable("denied", "simulated Windows access denied")
+        return original(handle, label)
+
+    monkeypatch.setattr(fs, "_enumerate_directory", deny)
+    result = _capture_root(tmp_path, ignore=["sub"])
+    entries = {entry["p"]: entry for entry in result.manifest["entries"]}
+    assert entries["sub/keep.txt"]["h"]
+    assert entries["sub/blocked"] == {"p": "sub/blocked", "t": "d", "obs": "denied"}
+    assert result.ignored_path_count == 1
+    assert any(issue.path == "sub/blocked" and issue.kind == "denied" for issue in result.issues)
