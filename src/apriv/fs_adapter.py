@@ -154,6 +154,13 @@ class _IgnoreMatcher:
 
 
 def _kind(path: Path, metadata: os.stat_result) -> str:
+    """Path-based classification kept only for the ignored-descendant counter.
+
+    The scanned tree no longer uses it: entries are classified from the
+    attributes and tag a pinned directory handle reported. This function and
+    ``_count_ignored_descendants`` still re-resolve paths and are scheduled to
+    move onto handles in the third P0-2 slice.
+    """
     mode = metadata.st_mode
     if stat.S_ISLNK(mode):
         return "l"
@@ -211,89 +218,8 @@ def _hash_regular_file(path: Path, before: os.stat_result) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def _scan_directory(
-    path: Path,
-    parts: tuple[str, ...],
-    scope: dict[str, Any],
-    matcher: _IgnoreMatcher,
-) -> tuple[list[dict[str, Any]], list[CollectionIssue], int]:
-    entries: list[dict[str, Any]] = []
-    issues: list[CollectionIssue] = []
-    ignored_count = 0
-    with os.scandir(path) as iterator:
-        children = sorted(iterator, key=lambda child: _path_bytes(child.name))
-    for child in children:
-        child_path = Path(child.path)
-        relative = _manifest_path(parts + (child.name,), scope["normalize"])
-        try:
-            before = os.lstat(child_path)
-        except OSError as exc:
-            raise CaptureError(f"cannot identify {relative}: {_detail(exc)}") from exc
-        kind = _kind(child_path, before)
-        if matcher.matches(relative):
-            ignored_count += 1
-            if matcher.prunes(relative, kind == "d"):
-                ignored_count += _count_ignored_descendants(child_path)
-            elif kind == "d":
-                child_entries, child_issues, child_ignored = _scan_directory(
-                    child_path, parts + (child.name,), scope, matcher,
-                )
-                entries.extend(child_entries)
-                issues.extend(child_issues)
-                ignored_count += child_ignored
-            continue
-        if kind == "d":
-            entry: dict[str, Any] = {"p": relative, "t": "d"}
-            try:
-                child_entries, child_issues, child_ignored = _scan_directory(
-                    child_path, parts + (child.name,), scope, matcher,
-                )
-            except OSError as exc:
-                observation = _obs_for_error(exc)
-                entry["obs"] = observation
-                issues.append(CollectionIssue(relative, observation, _detail(exc)))
-            else:
-                entries.extend(child_entries)
-                issues.extend(child_issues)
-                ignored_count += child_ignored
-                try:
-                    after = os.lstat(child_path)
-                    if _stat_signature(after) != _stat_signature(before):
-                        entry["obs"] = "io_error"
-                        issues.append(CollectionIssue(relative, "unstable", "directory changed during enumeration"))
-                except OSError as exc:
-                    observation = _obs_for_error(exc)
-                    entry["obs"] = observation
-                    issues.append(CollectionIssue(relative, observation, _detail(exc)))
-            entries.append(entry)
-        elif kind == "f":
-            entry = {"p": relative, "t": "f", "s": before.st_size}
-            try:
-                entry["h"] = _hash_regular_file(child_path, before)
-            except _UnstableFile as exc:
-                entry.pop("h", None)
-                entry["obs"] = "io_error"
-                issues.append(CollectionIssue(relative, "unstable", str(exc)))
-            except OSError as exc:
-                entry.pop("h", None)
-                observation = _obs_for_error(exc)
-                entry["obs"] = observation
-                issues.append(CollectionIssue(relative, observation, _detail(exc)))
-            entries.append(entry)
-        elif kind == "l":
-            try:
-                target = os.readlink(child_path)
-                repeated = os.readlink(child_path)
-                after = os.lstat(child_path)
-            except OSError as exc:
-                raise CaptureError(f"cannot read symlink target {relative}: {_detail(exc)}") from exc
-            if target != repeated or _stat_signature(after) != _stat_signature(before):
-                raise CaptureError(f"symlink changed during capture: {relative}")
-            entries.append({"p": relative, "t": "l", "lt": target})
-        else:
-            entries.append({"p": relative, "t": "o"})
-            issues.append(CollectionIssue(relative, "unsupported", "unsupported object, mount point, or reparse point"))
-    return entries, issues, ignored_count
+# The scan machinery lives further down, after the handle helpers it depends on.
+
 
 
 def _check_collisions(entries: list[dict[str, Any]], case: str) -> None:
@@ -372,6 +298,17 @@ def _kernel() -> Any:
         library.CloseHandle.restype = ctypes.c_int
         library.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
         library.GetDriveTypeW.restype = ctypes.c_uint32
+        library.GetVolumeInformationByHandleW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p, ctypes.c_uint32,
+        ]
+        library.GetVolumeInformationByHandleW.restype = ctypes.c_int
+        library.DeviceIoControl.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+        ]
+        library.DeviceIoControl.restype = ctypes.c_int
         _kernel32 = library
     return _kernel32
 
@@ -594,6 +531,10 @@ def open_root_context(root: str | os.PathLike[str]) -> RootContext:
             label = "workspace root" if index == len(parsed.parts) else "workspace path component"
             handle, identity = _open_component(component, label)
             handles.append(handle)
+        # The gate is read from the pinned root handle, so the answer belongs to
+        # the volume that actually hosts the verified root rather than to a
+        # drive-letter guess.
+        _require_ntfs(handles[-1], "workspace root")
         scan_path = _final_path(handles[-1])
         if not scan_path.startswith("\\\\?\\"):
             raise CaptureError(
@@ -643,6 +584,569 @@ def _assert_root_identity(context: RootContext) -> None:
         )
 
 
+# --- P0-2 slice 1: handle-bound enumeration, identity, reparse classification --
+
+_FILE_ID_EXTD_DIRECTORY_INFO_CLASS = 0x13
+_FILE_ID_EXTD_DIRECTORY_RESTART_INFO_CLASS = 0x14
+_FILE_BASIC_INFO_CLASS = 0
+_ENUM_BUFFER_SIZE = 64 * 1024
+_REPARSE_BUFFER_SIZE = 16 * 1024
+_ERROR_NO_MORE_FILES = 18
+_ERROR_ACCESS_DENIED = 5
+_ERROR_SHARING_VIOLATION = 32
+_ERROR_FILE_NOT_FOUND = 2
+_ERROR_PATH_NOT_FOUND = 3
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_FSCTL_GET_REPARSE_POINT = 0x000900A8
+
+# Bit 0 is FILE_LIST_DIRECTORY for a directory and FILE_READ_DATA for a file.
+# The names are kept apart so every call site states which object it addresses.
+_DIRECTORY_LIST_ACCESS = 0x00000001
+_FILE_READ_ACCESS = 0x00000001
+_ATTRIBUTE_ACCESS = 0x00000080
+
+# Every opened child shares read and write but never delete, so a verified
+# object cannot be renamed or deleted while its identity is checked and its
+# content is read.
+_CHILD_SHARE = _FILE_SHARE_READ | _FILE_SHARE_WRITE
+
+
+class _FileIdExtdDirInfo(ctypes.Structure):
+    """FILE_ID_EXTD_DIR_INFO, including EaSize.
+
+    The parser takes its offsets from these fields; tests pin the numeric
+    values against bytes the API actually returns. Parsing stops at FileName,
+    so the header size is that field's offset and not ``ctypes.sizeof``, which
+    includes tail padding.
+    """
+
+    _fields_ = [
+        ("NextEntryOffset", ctypes.c_uint32),
+        ("FileIndex", ctypes.c_uint32),
+        ("CreationTime", ctypes.c_int64),
+        ("LastAccessTime", ctypes.c_int64),
+        ("LastWriteTime", ctypes.c_int64),
+        ("ChangeTime", ctypes.c_int64),
+        ("EndOfFile", ctypes.c_int64),
+        ("AllocationSize", ctypes.c_int64),
+        ("FileAttributes", ctypes.c_uint32),
+        ("FileNameLength", ctypes.c_uint32),
+        ("EaSize", ctypes.c_uint32),
+        ("ReparsePointTag", ctypes.c_uint32),
+        ("FileId", ctypes.c_ubyte * _FILE_ID_BYTES),
+        ("FileName", ctypes.c_ubyte * 1),
+    ]
+
+
+class _FileBasicInfo(ctypes.Structure):
+    _fields_ = [
+        ("CreationTime", ctypes.c_int64),
+        ("LastAccessTime", ctypes.c_int64),
+        ("LastWriteTime", ctypes.c_int64),
+        ("ChangeTime", ctypes.c_int64),
+        ("FileAttributes", ctypes.c_uint32),
+    ]
+
+
+_ENUM_NAME_OFFSET = _FileIdExtdDirInfo.FileName.offset
+_ENUM_FILE_ID_OFFSET = _FileIdExtdDirInfo.FileId.offset
+_ENUM_REPARSE_TAG_OFFSET = _FileIdExtdDirInfo.ReparsePointTag.offset
+_ENUM_FILE_ATTRIBUTES_OFFSET = _FileIdExtdDirInfo.FileAttributes.offset
+_ENUM_NAME_LENGTH_OFFSET = _FileIdExtdDirInfo.FileNameLength.offset
+
+
+@dataclass(frozen=True)
+class _Enumerated:
+    """One entry as a directory handle reported it, before the object is opened."""
+
+    name: str
+    file_attributes: int
+    reparse_tag: int
+    file_id: bytes
+    size: int
+
+
+@dataclass(frozen=True)
+class _DirectoryState:
+    """Handle-derived state used to re-check a directory around enumeration."""
+
+    attributes: int
+    reparse_tag: int
+    change_time: int
+    last_write_time: int
+    identity: tuple[int, bytes]
+
+    def stable_signature(self) -> tuple[int, int, int]:
+        return (self.attributes, self.change_time, self.last_write_time)
+
+
+class _Unreadable(Exception):
+    """An object that exists but this capture cannot read: a gap, not a contradiction."""
+
+    def __init__(self, observation: str, detail: str) -> None:
+        super().__init__(detail)
+        self.observation = observation
+        self.detail = detail
+
+
+def _observation_for_winerror(error: int) -> str:
+    if error in {_ERROR_ACCESS_DENIED, _ERROR_SHARING_VIOLATION}:
+        return "denied"
+    if error in {_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND}:
+        return "vanished"
+    return "io_error"
+
+
+def _volume_filesystem(handle: int, label: str) -> str:
+    """Return the file system name of the volume behind an already-open handle.
+
+    Only the name is used. This API reports a 32-bit volume serial while
+    FILE_ID_INFO reports a 64-bit one, and the relationship between the two
+    has not been established, so the serials are never compared.
+    """
+    volume_name = ctypes.create_unicode_buffer(64)
+    serial = ctypes.c_uint32(0)
+    maximum_component = ctypes.c_uint32(0)
+    flags = ctypes.c_uint32(0)
+    filesystem = ctypes.create_unicode_buffer(64)
+    ok = _kernel().GetVolumeInformationByHandleW(
+        ctypes.c_void_p(handle), volume_name, len(volume_name),
+        ctypes.byref(serial), ctypes.byref(maximum_component), ctypes.byref(flags),
+        filesystem, len(filesystem),
+    )
+    if not ok:
+        raise CaptureError(
+            f"cannot read the volume of {label} (winerror={ctypes.get_last_error()})"
+        )
+    return filesystem.value
+
+
+def _require_ntfs(handle: int, label: str) -> None:
+    filesystem = _volume_filesystem(handle, label)
+    if filesystem.upper() != "NTFS":
+        raise CaptureError(
+            f"{label} is on a {filesystem or 'unidentified'} volume; "
+            "only NTFS volumes are supported"
+        )
+
+
+def _parse_enumeration_page(raw: bytes, label: str) -> tuple[list[_Enumerated], int]:
+    """Parse one FILE_ID_EXTD_DIR_INFO page; return records and the entries seen."""
+    records: list[_Enumerated] = []
+    parsed = 0
+    offset = 0
+    while True:
+        if offset + _ENUM_NAME_OFFSET > len(raw):
+            raise CaptureError(
+                f"directory enumeration buffer for {label} is malformed: "
+                "an entry header does not fit in the buffer"
+            )
+        next_entry = int.from_bytes(raw[offset:offset + 4], "little")
+        name_length = int.from_bytes(
+            raw[offset + _ENUM_NAME_LENGTH_OFFSET:offset + _ENUM_NAME_LENGTH_OFFSET + 4], "little"
+        )
+        if name_length == 0 or name_length % 2 or offset + _ENUM_NAME_OFFSET + name_length > len(raw):
+            raise CaptureError(
+                f"directory enumeration buffer for {label} is malformed: "
+                "the filename does not fit in the buffer"
+            )
+        name_start = offset + _ENUM_NAME_OFFSET
+        name = raw[name_start:name_start + name_length].decode("utf-16-le", "surrogatepass")
+        parsed += 1
+        if name not in {".", ".."}:
+            size_start = offset + _FileIdExtdDirInfo.EndOfFile.offset
+            records.append(_Enumerated(
+                name=name,
+                file_attributes=int.from_bytes(
+                    raw[offset + _ENUM_FILE_ATTRIBUTES_OFFSET:offset + _ENUM_FILE_ATTRIBUTES_OFFSET + 4], "little"
+                ),
+                reparse_tag=int.from_bytes(
+                    raw[offset + _ENUM_REPARSE_TAG_OFFSET:offset + _ENUM_REPARSE_TAG_OFFSET + 4], "little"
+                ),
+                file_id=bytes(raw[offset + _ENUM_FILE_ID_OFFSET:offset + _ENUM_FILE_ID_OFFSET + _FILE_ID_BYTES]),
+                size=int.from_bytes(raw[size_start:size_start + 8], "little"),
+            ))
+        if next_entry == 0:
+            break
+        if next_entry < _ENUM_NAME_OFFSET or offset + next_entry >= len(raw):
+            raise CaptureError(
+                f"directory enumeration buffer for {label} is malformed: "
+                "NextEntryOffset does not lead to another entry"
+            )
+        offset += next_entry
+    return records, parsed
+
+
+def _enumerate_directory(handle: int, label: str) -> list[_Enumerated]:
+    """Enumerate a pinned directory handle; never re-resolves the path."""
+    records: list[_Enumerated] = []
+    restart = True
+    while True:
+        info_class = (
+            _FILE_ID_EXTD_DIRECTORY_RESTART_INFO_CLASS if restart
+            else _FILE_ID_EXTD_DIRECTORY_INFO_CLASS
+        )
+        restart = False
+        buffer = ctypes.create_string_buffer(_ENUM_BUFFER_SIZE)
+        ok = _kernel().GetFileInformationByHandleEx(
+            ctypes.c_void_p(handle), info_class, buffer, _ENUM_BUFFER_SIZE,
+        )
+        if not ok:
+            error = ctypes.get_last_error()
+            if error == _ERROR_NO_MORE_FILES:
+                return records
+            raise _Unreadable(
+                _observation_for_winerror(error),
+                f"cannot enumerate {label} (winerror={error})",
+            )
+        page, parsed = _parse_enumeration_page(buffer.raw, label)
+        if not parsed:
+            raise CaptureError(
+                f"directory enumeration for {label} returned a page with no entries"
+            )
+        records.extend(page)
+
+
+def _handle_state(handle: int, path: str) -> _DirectoryState:
+    """Read attributes, tag, timestamps and identity from one verified handle."""
+    attributes, tag = _attribute_tag(handle, path)
+    basic = _FileBasicInfo()
+    if not _kernel().GetFileInformationByHandleEx(
+        ctypes.c_void_p(handle), _FILE_BASIC_INFO_CLASS,
+        ctypes.byref(basic), ctypes.sizeof(basic),
+    ):
+        raise CaptureError(
+            f"cannot read basic information for {path} (winerror={ctypes.get_last_error()})"
+        )
+    identity = _file_id(handle, path)
+    return _DirectoryState(attributes, tag, basic.ChangeTime, basic.LastWriteTime, identity)
+
+
+def _child_path(directory_path: str, name: str) -> str:
+    """Join one component onto an already-verbatim directory path."""
+    if not directory_path.startswith("\\\\?\\"):
+        raise CaptureError(
+            f"directory path is not a verbatim path: {directory_path}"
+        )
+    if any(character in name for character in ("\\", "/", ":")):
+        raise CaptureError(
+            f"directory entry name cannot be a single path component: {name!r}"
+        )
+    return directory_path + "\\" + name
+
+
+def _open_child(path: str, label: str, access: int) -> int:
+    handle = _kernel().CreateFileW(
+        path, access, _CHILD_SHARE, None, _OPEN_EXISTING,
+        _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT, None,
+    )
+    if handle is None or handle == _INVALID_HANDLE_VALUE:
+        error = ctypes.get_last_error()
+        if error in {_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND}:
+            # An entry the directory just reported is gone: the enumeration and
+            # the tree no longer agree, so nothing about this entry is provable.
+            raise CaptureError(
+                f"enumerated object disappeared before it could be opened: {label} "
+                f"(winerror={error})"
+            )
+        raise _Unreadable(
+            _observation_for_winerror(error),
+            f"cannot open {label} (winerror={error})",
+        )
+    return handle
+
+
+def _verify_child(
+    handle: int,
+    path: str,
+    record: _Enumerated,
+    directory_serial: int,
+) -> tuple[int, int, tuple[int, bytes]]:
+    """Bind the enumerated entry to the object that was actually opened."""
+    attributes, tag = _attribute_tag(handle, path)
+    identity = _file_id(handle, path)
+    if identity[1] != record.file_id:
+        raise CaptureError(
+            f"object identity mismatch for {path}: the enumerated FileId "
+            f"{record.file_id.hex()} does not match the opened object {identity[1].hex()}"
+        )
+    if identity[0] != directory_serial:
+        raise CaptureError(
+            f"volume identity mismatch for {path}: the object is not on the volume "
+            "of its parent directory"
+        )
+    if (attributes & _REPARSE_POINT) != (record.file_attributes & _REPARSE_POINT):
+        raise CaptureError(
+            f"reparse attribute changed for {path} between enumeration and open"
+        )
+    if (attributes & _FILE_ATTRIBUTE_DIRECTORY) != (record.file_attributes & _FILE_ATTRIBUTE_DIRECTORY):
+        raise CaptureError(f"object type changed for {path} between enumeration and open")
+    if record.reparse_tag and not record.file_attributes & _REPARSE_POINT:
+        raise CaptureError(f"enumerated reparse tag without a reparse attribute: {path}")
+    if attributes & _REPARSE_POINT:
+        if tag == 0:
+            raise CaptureError(f"reparse point without a tag: {path}")
+        if tag != record.reparse_tag:
+            raise CaptureError(
+                f"reparse tag changed for {path} between enumeration and open "
+                f"(0x{record.reparse_tag:08X} -> 0x{tag:08X})"
+            )
+    elif tag != 0:
+        raise CaptureError(f"reparse tag without a reparse attribute: {path} (tag=0x{tag:08X})")
+    return attributes, tag, identity
+
+
+def _reparse_data(handle: int, path: str) -> bytes:
+    buffer = ctypes.create_string_buffer(_REPARSE_BUFFER_SIZE)
+    returned = ctypes.c_uint32(0)
+    ok = _kernel().DeviceIoControl(
+        ctypes.c_void_p(handle), _FSCTL_GET_REPARSE_POINT, None, 0,
+        buffer, _REPARSE_BUFFER_SIZE, ctypes.byref(returned), None,
+    )
+    if not ok:
+        raise CaptureError(
+            f"cannot read reparse data for {path} (winerror={ctypes.get_last_error()})"
+        )
+    if returned.value < 8 or returned.value > _REPARSE_BUFFER_SIZE:
+        raise CaptureError(f"reparse data for {path} has an impossible length: {returned.value}")
+    return bytes(buffer.raw[:returned.value])
+
+
+def _decode_symlink_target(data: bytes, path: str) -> str:
+    """Decode a symbolic link the way ``os.readlink`` does on Windows.
+
+    The target is the substitute name with the NT prefix ``\\??\\`` rewritten to
+    ``\\\\?\\``. Nothing else is resolved or normalised, so ``lt`` keeps exactly
+    the semantics it had while capture read links through ``os.readlink``.
+    """
+    if len(data) < 20:
+        raise CaptureError(f"symbolic link reparse data for {path} is truncated")
+    if int.from_bytes(data[0:4], "little") != _IO_REPARSE_TAG_SYMLINK:
+        raise CaptureError(f"{path} does not carry symbolic link reparse data")
+    buffer_start = 20
+    offset = int.from_bytes(data[8:10], "little")
+    length = int.from_bytes(data[10:12], "little")
+    start = buffer_start + offset
+    end = start + length
+    if length % 2 or start < buffer_start or end > len(data):
+        raise CaptureError(f"symbolic link reparse data for {path} is malformed")
+    value = data[start:end].decode("utf-16-le", "surrogatepass")
+    if value.startswith("\\??\\") and len(value) > 4:
+        value = "\\\\?\\" + value[4:]
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise CaptureError(
+            f"symbolic link target for {path} is not representable as UTF-8"
+        ) from exc
+    return value
+
+
+def _link_target(handle: int, path: str) -> str:
+    return _decode_symlink_target(_reparse_data(handle, path), path)
+
+
+def _capture_reparse_point(
+    child_path: str,
+    relative: str,
+    record: _Enumerated,
+    directory_serial: int,
+) -> tuple[dict[str, Any], CollectionIssue | None]:
+    """Classify a reparse point from its verified handle; never follow it."""
+    try:
+        handle = _open_child(child_path, relative, _ATTRIBUTE_ACCESS)
+    except _Unreadable as exc:
+        # The target of a reparse point that cannot be opened cannot be read,
+        # so it cannot be recorded as a link: it is recorded as other with the
+        # observation, which is still a coverage gap.
+        return (
+            {"p": relative, "t": "o", "obs": exc.observation},
+            CollectionIssue(relative, exc.observation, exc.detail),
+        )
+    try:
+        _, tag, _ = _verify_child(handle, child_path, record, directory_serial)
+        if tag == _IO_REPARSE_TAG_SYMLINK:
+            state_before = _handle_state(handle, child_path)
+            target = _link_target(handle, child_path)
+            repeated = _link_target(handle, child_path)
+            state_after = _handle_state(handle, child_path)
+            if target != repeated or state_after != state_before:
+                raise CaptureError(f"symbolic link changed during capture: {relative}")
+            return {"p": relative, "t": "l", "lt": target}, None
+        return (
+            {"p": relative, "t": "o"},
+            CollectionIssue(
+                relative, "unsupported",
+                f"reparse point (tag=0x{tag:08X}) is recorded but not followed",
+            ),
+        )
+    finally:
+        _close_handle(handle)
+
+
+def _verify_directory_name(
+    child_path: str,
+    relative: str,
+    identity: tuple[int, bytes],
+) -> None:
+    """Require the name to still resolve to the object that was enumerated."""
+    try:
+        check_handle = _open_child(child_path, relative, _ATTRIBUTE_ACCESS)
+    except _Unreadable as exc:
+        raise CaptureError(
+            f"directory {relative} could not be re-verified after enumeration: {exc.detail}"
+        ) from exc
+    try:
+        check_attributes, check_tag = _attribute_tag(check_handle, child_path)
+        check_identity = _file_id(check_handle, child_path)
+    finally:
+        _close_handle(check_handle)
+    if check_attributes & _REPARSE_POINT:
+        raise CaptureError(
+            f"a reparse point was set on directory {relative} during capture "
+            f"(tag=0x{check_tag:08X})"
+        )
+    if check_identity != identity:
+        raise CaptureError(
+            f"directory identity mismatch: {relative} no longer resolves to the "
+            "object that was enumerated"
+        )
+
+
+def _descend(
+    child_path: str,
+    relative: str,
+    parts: tuple[str, ...],
+    record: _Enumerated,
+    scope: dict[str, Any],
+    matcher: _IgnoreMatcher,
+    directory_serial: int,
+) -> tuple[list[dict[str, Any]], list[CollectionIssue], int, bool]:
+    """Open a child directory by path, verify it, and enumerate it via its handle."""
+    list_handle = _open_child(
+        child_path, relative, _DIRECTORY_LIST_ACCESS | _ATTRIBUTE_ACCESS,
+    )
+    try:
+        _, _, identity = _verify_child(list_handle, child_path, record, directory_serial)
+        result = _scan_directory(list_handle, child_path, parts, scope, matcher)
+    finally:
+        _close_handle(list_handle)
+    _verify_directory_name(child_path, relative, identity)
+    return result
+
+
+def _scan_directory(
+    handle: int,
+    path: str,
+    parts: tuple[str, ...],
+    scope: dict[str, Any],
+    matcher: _IgnoreMatcher,
+) -> tuple[list[dict[str, Any]], list[CollectionIssue], int, bool]:
+    """Enumerate one pinned directory and record every entry it reports."""
+    before = _handle_state(handle, path)
+    if before.reparse_tag or before.attributes & _REPARSE_POINT:
+        raise CaptureError(f"a reparse point was set on {path} before it was enumerated")
+    records = _enumerate_directory(handle, path)
+    entries: list[dict[str, Any]] = []
+    issues: list[CollectionIssue] = []
+    ignored_count = 0
+    previous_name: bytes | None = None
+    for record in sorted(records, key=lambda item: _path_bytes(item.name)):
+        name_bytes = _path_bytes(record.name)
+        if name_bytes == previous_name:
+            raise CaptureError(f"directory enumeration for {path} reported a duplicate entry: {record.name!r}")
+        previous_name = name_bytes
+        relative = _manifest_path(parts + (record.name,), scope["normalize"])
+        child_path = _child_path(path, record.name)
+        reparse = bool(record.file_attributes & _REPARSE_POINT)
+        is_directory = bool(record.file_attributes & _FILE_ATTRIBUTE_DIRECTORY) and not reparse
+        ignored = matcher.matches(relative)
+        if ignored:
+            ignored_count += 1
+            if reparse or not is_directory:
+                continue
+            if matcher.prunes(relative, is_directory):
+                ignored_count += _count_ignored_descendants(Path(child_path))
+                continue
+        if reparse:
+            entry, issue = _capture_reparse_point(
+                child_path, relative, record, before.identity[0],
+            )
+            entries.append(entry)
+            if issue is not None:
+                issues.append(issue)
+            continue
+        if is_directory:
+            try:
+                child_entries, child_issues, child_ignored, unstable = _descend(
+                    child_path, relative, parts + (record.name,), record, scope, matcher,
+                    before.identity[0],
+                )
+            except _Unreadable as exc:
+                if ignored:
+                    raise CaptureError(
+                        f"cannot enumerate ignored directory {relative}: {exc.detail}"
+                    ) from exc
+                entries.append({"p": relative, "t": "d", "obs": exc.observation})
+                issues.append(CollectionIssue(relative, exc.observation, exc.detail))
+                continue
+            if ignored:
+                entries.extend(child_entries)
+                issues.extend(child_issues)
+                ignored_count += child_ignored
+                continue
+            entries.extend(child_entries)
+            issues.extend(child_issues)
+            ignored_count += child_ignored
+            entry: dict[str, Any] = {"p": relative, "t": "d"}
+            if unstable:
+                entry["obs"] = "io_error"
+                issues.append(CollectionIssue(
+                    relative, "unstable", "directory changed while it was being enumerated",
+                ))
+            entries.append(entry)
+            continue
+        entry = {"p": relative, "t": "f", "s": record.size}
+        try:
+            child_handle = _open_child(child_path, relative, _ATTRIBUTE_ACCESS)
+        except _Unreadable as exc:
+            entry["obs"] = exc.observation
+            issues.append(CollectionIssue(relative, exc.observation, exc.detail))
+            entries.append(entry)
+            continue
+        try:
+            _verify_child(child_handle, child_path, record, before.identity[0])
+            # File content is still read through the verified path in this
+            # implementation stage; slice 2 moves it onto this handle.
+            try:
+                before_stat = os.stat(child_path)
+                entry["s"] = before_stat.st_size
+                entry["h"] = _hash_regular_file(Path(child_path), before_stat)
+            except _UnstableFile as exc:
+                entry.pop("h", None)
+                entry["obs"] = "io_error"
+                issues.append(CollectionIssue(relative, "unstable", str(exc)))
+            except OSError as exc:
+                entry.pop("h", None)
+                observation = _obs_for_error(exc)
+                entry["obs"] = observation
+                issues.append(CollectionIssue(relative, observation, _detail(exc)))
+        finally:
+            _close_handle(child_handle)
+        entries.append(entry)
+    after = _handle_state(handle, path)
+    if after.reparse_tag or after.attributes & _REPARSE_POINT:
+        raise CaptureError(
+            f"a reparse point was set on {path} while it was being enumerated "
+            f"(tag=0x{after.reparse_tag:08X})"
+        )
+    if after.identity != before.identity:
+        raise CaptureError(f"directory identity changed while it was being enumerated: {path}")
+    unstable = after.stable_signature() != before.stable_signature()
+    return entries, issues, ignored_count, unstable
+
+
 def capture_workspace(
     root: str | os.PathLike[str] | RootContext,
     scope: dict[str, Any],
@@ -662,17 +1166,16 @@ def _capture_context(
     capture: dict[str, Any],
     provenance: dict[str, Any],
 ) -> CaptureResult:
-    scan_root = Path(context.scan_path)
     # The context must still hold its pin before the first scan: a closed or
     # unpinned context would let the scan run against a name nobody holds.
     _require_open_context(context)
     matcher = _IgnoreMatcher(scope["ignore"], scope["case"])
     try:
-        with os.scandir(scan_root):
-            pass
-        entries, issues, ignored_count = _scan_directory(scan_root, (), scope, matcher)
-    except OSError as exc:
-        raise CaptureError(f"workspace root is not enumerable: {_detail(exc)}") from exc
+        entries, issues, ignored_count, _root_unstable = _scan_directory(
+            context._handles[-1], context.scan_path, (), scope, matcher,
+        )
+    except _Unreadable as exc:
+        raise CaptureError(f"workspace root is not enumerable: {exc.detail}") from exc
     _assert_root_identity(context)
     entries.sort(key=lambda entry: _path_bytes(entry["p"]))
     _check_collisions(entries, scope["case"])
@@ -697,6 +1200,15 @@ def _capture_context(
             "and removed entirely inside the scan window is not detected",
             "workspace roots on file systems that do not report a non-zero 128-bit file identity are rejected "
             "instead of captured",
+            "only NTFS volumes are supported; the file system is read from the pinned root handle",
+            "directories are enumerated from pinned handles and every opened child's 128-bit file identity "
+            "is compared with the identity the enumeration reported, so a mismatch fails the capture",
+            "reparse points are recorded but never followed: symbolic links record their target string, "
+            "junctions and unrecognized tags are recorded as unsupported and are not descended into",
+            "capture also opens each inspected object without FILE_SHARE_DELETE, so concurrent deletes "
+            "or renames of those objects are refused while they are being inspected",
+            "file content is still read through the path of a verified entry in this implementation stage, "
+            "so the content hash is not yet bound to the verified file handle",
         ]
     )
     return CaptureResult(manifest, tuple(issues), ignored_count, limitations)

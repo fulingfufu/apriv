@@ -214,14 +214,14 @@ def test_case_collision_detection_is_not_filesystem_dependent() -> None:
 def test_directory_enumeration_denial_is_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     denied = tmp_path / "denied"
     denied.mkdir()
-    original = os.scandir
+    original = fs._enumerate_directory
 
-    def scan(path):
-        if _same_location(path, denied):
-            raise PermissionError(13, "simulated Windows access denied", str(path))
-        return original(path)
+    def deny(handle: int, label: str) -> list[object]:
+        if _same_location(label, denied):
+            raise fs._Unreadable("denied", "simulated Windows access denied")
+        return original(handle, label)
 
-    monkeypatch.setattr(fs.os, "scandir", scan)
+    monkeypatch.setattr(fs, "_enumerate_directory", deny)
     result = _capture_root(tmp_path)
     assert result.manifest["entries"] == [{"p": "denied", "t": "d", "obs": "denied"}]
     assert result.issues[0].kind == "denied"
@@ -230,30 +230,29 @@ def test_directory_enumeration_denial_is_recorded(tmp_path: Path, monkeypatch: p
 def test_unidentifiable_child_aborts_instead_of_dropping_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     child = tmp_path / "child"
     child.write_bytes(b"x")
-    original = os.lstat
+    original = fs._file_id
 
-    def identify(path):
+    def identify(handle: int, path: str) -> tuple[int, bytes]:
         if _same_location(path, child):
-            raise PermissionError(13, "simulated identify failure", str(path))
-        return original(path)
+            raise CaptureError(f"cannot verify the identity of {path}")
+        return original(handle, path)
 
-    monkeypatch.setattr(fs.os, "lstat", identify)
-    with pytest.raises(CaptureError, match="cannot identify"):
+    monkeypatch.setattr(fs, "_file_id", identify)
+    with pytest.raises(CaptureError, match="identity"):
         _capture_root(tmp_path)
 
 
 def test_file_change_during_hash_is_a_coverage_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A change observed after the content read is recorded, not hashed away."""
     child = tmp_path / "changing.bin"
     child.write_bytes(b"before")
     original = os.lstat
-    calls = 0
 
     def changing(path):
-        nonlocal calls
+        # The hash's closing check re-reads the path; mutate first so the read
+        # returns a signature that differs from the one the hash started with.
         if _same_location(path, child):
-            calls += 1
-            if calls == 2:
-                child.write_bytes(b"after!")
+            child.write_bytes(b"after!")
         return original(path)
 
     monkeypatch.setattr(fs.os, "lstat", changing)
@@ -385,13 +384,42 @@ def test_attribute_tag_read_failure_aborts_capture(
 
 
 class _FaultyKernel:
-    """A kernel32 proxy that fails one GetFileInformationByHandleEx class on demand."""
+    """A kernel32 proxy that fails one call on demand."""
 
     def __init__(self, real: object, fault: str) -> None:
         self._real = real
         self._fault = fault
 
+    def CreateFileW(self, path: object, access: int, share: int, security: object,
+                    disposition: int, flags: int, template: object) -> int:
+        if self._fault == "open_missing":
+            ctypes.set_last_error(2)
+            return _INVALID_HANDLE_VALUE
+        if self._fault == "open_denied":
+            ctypes.set_last_error(32)
+            return _INVALID_HANDLE_VALUE
+        return self._real.CreateFileW(path, access, share, security, disposition, flags, template)
+
+    def GetVolumeInformationByHandleW(self, handle: object, name: object, name_size: int,
+                                      serial: object, maximum_component: object, flags: object,
+                                      filesystem: object, filesystem_size: int) -> int:
+        if self._fault == "volume_fat":
+            filesystem.value = "FAT32"
+            return 1
+        return self._real.GetVolumeInformationByHandleW(
+            handle, name, name_size, serial, maximum_component, flags, filesystem, filesystem_size,
+        )
+
     def GetFileInformationByHandleEx(self, handle: object, info_class: int, buffer: object, size: int) -> int:
+        if self._fault == "enum_truncated" and info_class in {
+            fs._FILE_ID_EXTD_DIRECTORY_INFO_CLASS, fs._FILE_ID_EXTD_DIRECTORY_RESTART_INFO_CLASS,
+        }:
+            raw = bytearray(size)
+            raw[fs._ENUM_NAME_LENGTH_OFFSET:fs._ENUM_NAME_LENGTH_OFFSET + 4] = (
+                size + 2
+            ).to_bytes(4, "little")
+            ctypes.memmove(buffer, bytes(raw), size)
+            return 1
         if info_class == fs._FILE_ID_INFO_CLASS and self._fault in {"id_zero", "id_fail"}:
             if self._fault == "id_fail":
                 ctypes.set_last_error(87)
@@ -676,3 +704,305 @@ def test_reparse_point_set_while_pinned_is_detected(tmp_path: Path) -> None:
     cleared, clear_error = _clear_junction(renamed)
     assert cleared, f"cannot clear the junction for cleanup: winerror={clear_error}"
     assert [entry.name for entry in os.scandir(renamed)] == []
+
+
+# --- P0-2 slice 1: handle enumeration, identity, reparse classification ------
+
+
+def _symlink_buffer(substitute: str, printable: str, flags: int = 0) -> bytes:
+    """Build a SYMBOLIC_LINK_REPARSE_BUFFER exactly as the API lays it out."""
+    sub = substitute.encode("utf-16-le")
+    prn = printable.encode("utf-16-le")
+    print_offset = len(sub) + 2
+    data_length = 12 + print_offset + len(prn) + 2
+    buffer = bytearray(8 + data_length)
+    buffer[0:4] = (0xA000000C).to_bytes(4, "little")
+    buffer[4:6] = data_length.to_bytes(2, "little")
+    buffer[10:12] = len(sub).to_bytes(2, "little")
+    buffer[12:14] = print_offset.to_bytes(2, "little")
+    buffer[14:16] = len(prn).to_bytes(2, "little")
+    buffer[16:20] = flags.to_bytes(4, "little")
+    buffer[20:20 + len(sub)] = sub
+    cursor = 20 + len(sub) + 2
+    buffer[cursor:cursor + len(prn)] = prn
+    return bytes(buffer)
+
+
+def test_enumeration_layout_offsets_are_pinned() -> None:
+    """Layout is asserted, not assumed: it was measured against ground truth."""
+    assert fs._ENUM_FILE_ATTRIBUTES_OFFSET == 56
+    assert fs._ENUM_NAME_LENGTH_OFFSET == 60
+    assert fs._FileIdExtdDirInfo.EaSize.offset == 64
+    assert fs._ENUM_REPARSE_TAG_OFFSET == 68
+    assert fs._ENUM_FILE_ID_OFFSET == 72
+    assert fs._ENUM_NAME_OFFSET == 88
+    assert ctypes.sizeof(fs._FileIdExtdDirInfo) == 96
+
+
+def test_volume_gate_rejects_a_non_ntfs_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fs._kernel()
+    monkeypatch.setattr(fs, "_kernel", lambda: _FaultyKernel(real, "volume_fat"))
+    with pytest.raises(CaptureError, match="only NTFS"):
+        _capture_root(tmp_path)
+
+
+def test_volume_gate_reads_the_pinned_root_handle(tmp_path: Path) -> None:
+    if os.name != "nt":
+        pytest.skip("Windows volume information")
+    with fs.open_root_context(tmp_path) as context:
+        assert fs._volume_filesystem(context._handles[-1], "test").upper() == "NTFS"
+
+
+def test_directory_enumeration_never_scans_by_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole tree is enumerated through handles, not os.scandir."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.txt").write_bytes(b"a")
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("directory scanning must use handles, not paths")
+
+    monkeypatch.setattr(fs.os, "scandir", forbidden)
+    result = _capture_root(tmp_path)
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["sub", "sub/a.txt"]
+
+
+def test_enumeration_pages_past_one_buffer(tmp_path: Path) -> None:
+    """A directory larger than one 64 KiB page is enumerated completely."""
+    count = 700
+    stem = "n" + "x" * 60
+    for index in range(count):
+        (tmp_path / f"{stem}{index:04d}.bin").write_bytes(b"")
+    result = _capture_root(tmp_path)
+    paths = [entry["p"] for entry in result.manifest["entries"]]
+    assert len(paths) == count
+    assert paths == sorted(paths, key=lambda path: path.encode("utf-8"))
+
+
+def test_enumeration_buffer_corruption_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fs._kernel()
+    monkeypatch.setattr(fs, "_kernel", lambda: _FaultyKernel(real, "enum_truncated"))
+    with pytest.raises(CaptureError, match="malformed"):
+        _capture_root(tmp_path)
+
+
+def test_enumerated_identity_must_match_the_opened_object(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a.txt").write_bytes(b"a")
+    with fs.open_root_context(tmp_path) as context:
+        original = fs._file_id
+
+        def drifting(handle: int, path: str) -> tuple[int, bytes]:
+            identity = original(handle, path)
+            if path != context.scan_path:
+                return (identity[0], bytes([identity[1][0] ^ 0xFF]) + identity[1][1:])
+            return identity
+
+        monkeypatch.setattr(fs, "_file_id", drifting)
+        with pytest.raises(CaptureError, match="identity mismatch"):
+            fs.capture_workspace(context, _scope(), _capture(), _provenance())
+
+
+def test_child_must_be_on_the_volume_of_its_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a.txt").write_bytes(b"a")
+    with fs.open_root_context(tmp_path) as context:
+        original = fs._file_id
+
+        def other_volume(handle: int, path: str) -> tuple[int, bytes]:
+            identity = original(handle, path)
+            if path != context.scan_path:
+                return (identity[0] + 1, identity[1])
+            return identity
+
+        monkeypatch.setattr(fs, "_file_id", other_volume)
+        with pytest.raises(CaptureError, match="volume identity mismatch"):
+            fs.capture_workspace(context, _scope(), _capture(), _provenance())
+
+
+def test_verify_child_rejects_contradictory_observations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enumeration and the opened object must agree on every distinguishing field."""
+    file_id = bytes(range(16))
+    record = fs._Enumerated(
+        name="entry", file_attributes=0x410, reparse_tag=0xA000000C, file_id=file_id, size=0,
+    )
+    identity = (11, file_id)
+    monkeypatch.setattr(fs, "_file_id", lambda handle, path: identity)
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x410, 0xA000000C))
+    assert fs._verify_child(0, "entry", record, 11) == (0x410, 0xA000000C, identity)
+
+    monkeypatch.setattr(fs, "_file_id", lambda handle, path: (11, b"\xff" * 16))
+    with pytest.raises(CaptureError, match="identity mismatch"):
+        fs._verify_child(0, "entry", record, 11)
+
+    monkeypatch.setattr(fs, "_file_id", lambda handle, path: identity)
+    with pytest.raises(CaptureError, match="volume identity mismatch"):
+        fs._verify_child(0, "entry", record, 12)
+
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x410, 0xA0000003))
+    with pytest.raises(CaptureError, match="reparse tag changed"):
+        fs._verify_child(0, "entry", record, 11)
+
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x410, 0))
+    with pytest.raises(CaptureError, match="without a tag"):
+        fs._verify_child(0, "entry", record, 11)
+
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x30, 0x0A000003))
+    with pytest.raises(CaptureError, match="reparse attribute changed"):
+        fs._verify_child(0, "entry", record, 11)
+
+    dir_record = fs._Enumerated(
+        name="entry", file_attributes=0x30, reparse_tag=0, file_id=file_id, size=0,
+    )
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x20, 0))
+    with pytest.raises(CaptureError, match="object type changed"):
+        fs._verify_child(0, "entry", dir_record, 11)
+
+    tagged_record = fs._Enumerated(
+        name="entry", file_attributes=0x20, reparse_tag=0x1234, file_id=file_id, size=0,
+    )
+    with pytest.raises(CaptureError, match="enumerated reparse tag without a reparse attribute"):
+        fs._verify_child(0, "entry", tagged_record, 11)
+
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x20, 0x1234))
+    untagged_record = fs._Enumerated(
+        name="entry", file_attributes=0x20, reparse_tag=0, file_id=file_id, size=0,
+    )
+    with pytest.raises(CaptureError, match="reparse tag without a reparse attribute"):
+        fs._verify_child(0, "entry", untagged_record, 11)
+
+
+def test_symlink_target_decoder_matches_readlink_semantics() -> None:
+    """Synthetic buffers only: this environment cannot create real symlinks (1314).
+
+    The decoder mirrors os.readlink on Windows: substitute name, ``\\??\\``
+    rewritten to ``\\\\?\\``, nothing resolved. No real-link evidence is claimed.
+    """
+    absolute = _symlink_buffer("\\??\\C:\\ws\\target.txt", "C:\\ws\\target.txt")
+    assert fs._decode_symlink_target(absolute, "link") == "\\\\?\\C:\\ws\\target.txt"
+    relative = _symlink_buffer("target.txt", "target.txt", flags=1)
+    assert fs._decode_symlink_target(relative, "link") == "target.txt"
+    with pytest.raises(CaptureError, match="does not carry symbolic link reparse data"):
+        fs._decode_symlink_target(_mount_point_payload(Path("C:/ws/target")), "link")
+    with pytest.raises(CaptureError, match="truncated"):
+        fs._decode_symlink_target(b"\x00" * 4, "link")
+
+
+def test_directory_name_is_reverified_after_enumeration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    handle = fs._open_directory_handle(str(sub), "test")
+    try:
+        enumerated = fs._file_id(handle, str(sub))
+    finally:
+        fs._close_handle(handle)
+    monkeypatch.setattr(
+        fs, "_file_id",
+        lambda handle, path: (enumerated[0], b"\xff" * 16),
+    )
+    with pytest.raises(CaptureError, match="no longer resolves"):
+        fs._verify_directory_name(str(sub), "sub", enumerated)
+
+
+def test_directory_name_recheck_detects_a_reparse_point(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    identity = (1, b"\x02" * 16)
+    monkeypatch.setattr(fs, "_attribute_tag", lambda handle, path: (0x410, 0xA0000003))
+    monkeypatch.setattr(fs, "_file_id", lambda handle, path: identity)
+    with pytest.raises(CaptureError, match="reparse point was set on directory"):
+        fs._verify_directory_name(str(sub), "sub", identity)
+
+
+def test_directory_change_during_enumeration_is_a_coverage_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_bytes(b"a")
+    original = fs._enumerate_directory
+
+    def touching(handle: int, label: str) -> list[object]:
+        records = original(handle, label)
+        if _same_location(label, sub):
+            os.utime(sub, ns=(1_000_000_000, 5_000_000_000))
+        return records
+
+    monkeypatch.setattr(fs, "_enumerate_directory", touching)
+    result = _capture_root(tmp_path)
+    entries = {entry["p"]: entry for entry in result.manifest["entries"]}
+    assert entries["sub"]["t"] == "d"
+    assert entries["sub"]["obs"] == "io_error"
+    assert any(issue.path == "sub" and issue.kind == "unstable" for issue in result.issues)
+
+
+def test_opening_a_missing_child_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fs._kernel()
+    monkeypatch.setattr(fs, "_kernel", lambda: _FaultyKernel(real, "open_missing"))
+    with pytest.raises(CaptureError, match="disappeared"):
+        fs._open_child(str(tmp_path / "gone"), "gone", fs._ATTRIBUTE_ACCESS)
+
+
+def test_opening_a_child_without_permission_is_a_coverage_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fs._kernel()
+    monkeypatch.setattr(fs, "_kernel", lambda: _FaultyKernel(real, "open_denied"))
+    with pytest.raises(fs._Unreadable) as excinfo:
+        fs._open_child(str(tmp_path / "locked"), "locked", fs._ATTRIBUTE_ACCESS)
+    assert excinfo.value.observation == "denied"
+
+
+def test_child_paths_never_add_a_second_verbatim_prefix(tmp_path: Path) -> None:
+    assert fs._child_path("\\\\?\\C:\\ws", "a.txt") == "\\\\?\\C:\\ws\\a.txt"
+    with pytest.raises(CaptureError, match="not a verbatim path"):
+        fs._child_path("C:\\ws", "a.txt")
+    for name in ("a:b", "a\\b", "a/b"):
+        with pytest.raises(CaptureError, match="single path component"):
+            fs._child_path("\\\\?\\C:\\ws", name)
+
+
+def test_reparse_data_is_read_from_the_opened_handle(tmp_path: Path) -> None:
+    """FSCTL plumbing is exercised on a real reparse point (a junction).
+
+    A real symlink cannot be created here (1314), so this does not test link
+    target decoding; it shows the handle-based read path itself works.
+    """
+    if os.name != "nt":
+        pytest.skip("Windows reparse point behaviour")
+    target = tmp_path / "target"
+    target.mkdir()
+    junction = tmp_path / "jnk"
+    _make_junction(junction, target)
+    handle = fs._open_child(str(junction), "jnk", fs._ATTRIBUTE_ACCESS)
+    try:
+        attributes, tag = fs._attribute_tag(handle, str(junction))
+        data = fs._reparse_data(handle, str(junction))
+    finally:
+        fs._close_handle(handle)
+    assert attributes & fs._REPARSE_POINT
+    assert tag == fs._IO_REPARSE_TAG_MOUNT_POINT
+    assert int.from_bytes(data[0:4], "little") == fs._IO_REPARSE_TAG_MOUNT_POINT
+
+
+def test_reparse_point_set_on_an_enumerated_directory_is_detected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A junction set on a child directory mid-scan fails the capture closed."""
+    if os.name != "nt":
+        pytest.skip("Windows reparse point behaviour")
+    sub = tmp_path / "sub"  # SET_REPARSE_POINT requires a physically empty directory
+    sub.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "marker.txt").write_bytes(b"OUTSIDE")
+    original = fs._enumerate_directory
+
+    def convert(handle: int, label: str) -> list[object]:
+        records = original(handle, label)
+        if _same_location(label, sub):
+            ok, error = _set_junction(sub, outside)
+            if not ok:
+                pytest.skip(f"cannot set a junction on an enumerated directory: winerror={error}")
+        return records
+
+    monkeypatch.setattr(fs, "_enumerate_directory", convert)
+    try:
+        with pytest.raises(CaptureError, match="reparse point"):
+            _capture_root(tmp_path)
+    finally:
+        if os.lstat(sub).st_file_attributes & fs._REPARSE_POINT:
+            _clear_junction(sub)
