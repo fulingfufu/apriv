@@ -1,7 +1,7 @@
 # APRIV Policy Schema — `policy/0.1`
 
 **Version:** 0.1.0 (Draft)
-**Status:** Specification only — not implemented
+**Status:** Specification only — policy enforcement does not exist yet; the verification chain that would apply these thresholds is not implemented
 **Companion to:** `docs/SPEC.md` §6.10 and §10.1, `docs/MANIFEST.md` §11
 
 > This document is normative and is published in English only. `SPEC.zh-CN.md` is a translation of the specification; this schema has no translation and English governs.

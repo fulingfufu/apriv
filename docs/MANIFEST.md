@@ -1,7 +1,7 @@
 # APRIV Manifest — Workspace File-System Domain Profile
 
 **Version:** 0.1.0 (Draft)
-**Status:** Specification only — not implemented
+**Status:** Specification — manifest construction, validation and root hash are implemented; the verification chain that consumes reports is not
 **Companion to:** `docs/SPEC.md` §11.2 and §14.3, `docs/POLICY.md`
 
 > Normative documents in this project are published in English. `SPEC.zh-CN.md` is a translation of the specification only; this profile has no translation and English governs.

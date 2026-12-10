@@ -4,8 +4,8 @@
 
 ## 现在在哪
 
-- 分支 `main`，HEAD `71d5a96`「P0-2 第三切片：忽略子树句柄枚举计数」，已推送（ahead/behind 0/0）。
-- 工作区：仅未跟踪 `docs/reviews/`；本文件若未提交也会显示为未跟踪。
+- 分支 `main`，HEAD `59dacd3`「Create PROGRESS.md」（本文件入库那次），已推送（ahead/behind 0/0）。
+- 工作区以 `git status` 为准；截至本记录更新时，未提交的只有 README 中英拆分与状态修订。
 - 测试：`.\.venv\Scripts\python.exe -m pytest -q` → 145 passed, 1 skipped（skip 是本机没符号链接权限，属正常）。
 
 ## 已完成
@@ -33,7 +33,7 @@
 
 ## 别踩的坑
 
-- `README.md` L7/L87 还写着"specification only / 仓库没有实现"，已经过时，别当事实用。
+- 状态描述已全部同步（2026-12-11 本轮）：README 中英两版、`SPEC.md`/`SPEC.zh-CN.md` 的"项目阶段/实现状态"横幅、`MANIFEST.md`/`POLICY.md` 的 `Status` 横幅。若在别处看到"仅有规格 / 没有实现"，按过时处理。
 - P0-1 / 切片 1 / 切片 2 的独立审查结论原件不在仓库里，只有对话转述；写对外材料时按"待核实"处理。
-- `docs/reviews/P0-2-third-slice-review.md` 是给审查者看的材料，不是审查结论，别当成"已通过"证据。
+- `docs/reviews/` 目前是空目录（原 `P0-2-third-slice-review.md` 已不在仓库内，需另行确认是否还需要保留）；审查材料本身是"审查输入"，不是"审查通过"证据。
 - 未提交的改动不要 `commit`/`push`，除你明确要求。

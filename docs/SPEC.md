@@ -2,8 +2,8 @@
 
 **Specification Version:** 0.1.0  
 **Document Status:** Draft  
-**Project Stage:** Specification and Research  
-**Implementation Status:** Not yet implemented  
+**Project Stage:** Early Implementation\
+**Implementation Status:** Baseline capture for the Windows workspace file-system domain is implemented; the verification chain is not.\
 **Normative Language:** English is normative; `SPEC.zh-CN.md` is a translation.  
 **Defined Terms:** Section 1.1  
 
