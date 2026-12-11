@@ -6,6 +6,8 @@
 
 **[English README](README.md)**
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+
 **状态：早期实现阶段。** Windows 工作区文件的基线采集已实现，验证链路尚未实现。这里不声称这是已经完成的回滚验证器。
 
 ---
@@ -109,4 +111,4 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 ## 许可证
 
-GNU General Public License v3.0。详情见 [LICENSE](LICENSE)。
+Apache License 2.0。详情见 [LICENSE](LICENSE)。

@@ -6,6 +6,8 @@
 
 **[中文版 README](README.zh-CN.md)**
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+
 **Status: early implementation.** Baseline capture for Windows workspace files is implemented; the verification chain is not. Nothing here claims a completed rollback verifier.
 
 ---
@@ -109,4 +111,4 @@ There are no evaluated results yet. The fixtures in `MANIFEST.md` §12 are not y
 
 ## License
 
-GNU General Public License v3.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).
