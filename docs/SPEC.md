@@ -270,7 +270,7 @@ What version 0.1.0 actually addresses is narrower than this list, and a report m
 | 7 Privilege overlap | Declared I level and evidence-store exclusion | I1 shares the kernel |
 | 8 Adapter dishonesty | Adapter declarations and schema validation | Not solvable within 0.1.0 |
 | 9 Host-level compromise | Not addressed (Section 6.5) | Explicitly out of scope |
-| 10 Coverage gaps | Scope declaration and gap classification | Gaps within `max_coverage_gaps` still permit PASS |
+| 10 Coverage gaps | Scope declaration and gap classification; every gap is recorded and disclosed | Any coverage gap blocks PASS. A gap does not change the comparison outcome: with no confirmed difference the result is UNKNOWN; with a confirmed difference it is DRIFT and the gap is disclosed. No policy field can waive a gap |
 
 Threats 8 and 9 are not mitigated in version 0.1.0. A report that does not disclose this is non-conformant.
 
@@ -342,7 +342,7 @@ No combined C+I label may be invented. The single-axis "L0–L3" labels used in 
 
 ### 6.10 Verification Policy Provenance
 
-A verification is always evaluated against a policy, whether or not the policy is written down. The policy determines which baseline trust dimensions are mandatory, which C and I levels are acceptable, which coverage gaps are tolerable, and what evidence counts as sufficient.
+A verification is always evaluated against a policy, whether or not the policy is written down. The policy determines which baseline trust dimensions are mandatory, which C and I levels are acceptable, and what evidence counts as sufficient. Coverage-gap handling is fixed by the domain profile (`MANIFEST.md` §10.3): a policy cannot make a gap pass.
 
 PASS means that the declared policy was satisfied. It does not mean that the policy was defined by anyone outside the arrangement under evaluation.
 
@@ -498,7 +498,7 @@ The initial verification process includes:
 4. **State Observation:** Independently collect the post-rollback state.
 5. **Evidence Validation:** Check evidence availability, integrity, completeness, freshness, and relevance.
 6. **Invariant Evaluation:** Evaluate the observed state against the baseline and recovery invariants.
-7. **Result Classification:** Evaluate the cited policy fields and classify the result as PASS, DRIFT, or UNKNOWN, recording a machine-readable reason.
+7. **Result Classification:** Evaluate the cited policy fields and classify the result as PASS, DRIFT, or UNKNOWN, recording a machine-readable reason where one applies, and recording that none applies otherwise.
 8. **Report Generation:** Generate a structured report containing evidence, trust assumptions, independence declarations, and limitations.
 
 Before baseline validation, state observation, or comparison begins, the selected baseline record MUST exist and its referenced manifest MUST be readable. If no baseline was explicitly selected, no such record exists, or the selected manifest cannot be read, APRIV MUST NOT start the verification and MUST NOT emit PASS, DRIFT, or UNKNOWN as a verification outcome. APRIV MAY return an operational error describing the failed precondition.
