@@ -8,7 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-**状态：早期实现阶段。** Windows 工作区文件的基线采集已实现；验证链路（`capture → compare → classify → report`）是当前 MVP 目标，**尚未实现**（`apriv verify` 仍是空壳）。USN、VSS、签名锚点、外部锚定、数据库、多 Agent 协作**在本仓库中不存在**。这里不声称这是已经完成的回滚验证器。当前范围与开发原则见 [docs/PRINCIPLES.md](docs/PRINCIPLES.md)。
+**状态：早期实现阶段。** Windows 基线采集和首个诊断验证 fixture 已跑通。USN、VSS、签名锚点、外部锚定、数据库、多 Agent 协作**在本仓库中不存在**。当前范围与开发原则见 [docs/PRINCIPLES.md](docs/PRINCIPLES.md)。
 
 ---
 
@@ -92,7 +92,7 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 早期实现阶段。0.1.0 定义了三份规范文档——规格、策略 Schema、工作区文件系统域规定——Windows 工作区适配器与基线采集已按这些规范实现。
 
-**当前 MVP 范围**（见 [docs/PRINCIPLES.md](docs/PRINCIPLES.md)）：用一个真实 fixture 跑通 `capture → compare → classify → report`，并输出 `PASS`、`DRIFT` 或 `UNKNOWN`。该链路**尚未实现**。
+首个真实 fixture 在非空 NTFS 目录上完成 `capture → compare → classify → report`。普通文件同尺寸改写后，比较给出 `DIFFERENCES`，默认 Policy 给出诊断性 `UNKNOWN`。Fixture 与实测结果见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 已实现：
 
@@ -103,12 +103,9 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - 通过钉住的目录句柄枚举 NTFS 目录，每个条目按 128 位文件身份与真正打开的对象绑定。
 - 在同一已验证句柄上读取文件内容并计算哈希。
 - 通过句柄枚举统计被忽略子树的数量。
+- `apriv verify --root ROOT --baseline RECORD` 执行诊断验证，`RECORD` 指向已保存的 `record.json`。完成后向 stdout 输出 `UNKNOWN` 报告并返回 `2`。整体操作失败时向 stderr 输出错误并返回 `1`。
 
-尚未实现（即当前 MVP 的工作）：
-
-- 端到端验证链路：`apriv verify` 仍是空壳，返回 2。
-- 状态比较、PASS/DRIFT/UNKNOWN 分类与报告生成。
-- 基线可信度评估与策略执行。
+可信 `PASS`、`DRIFT` 和自定义 Policy 实例的路径仍未实现。
 
 **当前范围之外、本就不存在（不要读成待办工作）**：
 

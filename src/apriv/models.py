@@ -1,4 +1,4 @@
-"""Shared data models and operational errors for baseline capture."""
+"""Shared data models and operational errors for capture and verification."""
 
 from __future__ import annotations
 
@@ -21,6 +21,10 @@ class ManifestValidationError(AprivError):
 
 class BaselineStoreError(AprivError):
     """Raised when a baseline cannot be saved and read back completely."""
+
+
+class ComparisonError(AprivError):
+    """Raised when an entry join cannot be completed."""
 
 
 @dataclass(frozen=True)

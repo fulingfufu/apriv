@@ -18,9 +18,14 @@ def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "verify" in output
 
 
-def test_verify_explicitly_reports_not_implemented(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["verify"]) == 2
-    assert capsys.readouterr().err == "apriv verify: not implemented\n"
+def test_verify_requires_an_explicit_root_and_baseline(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["verify"])
+    assert exc_info.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "--root" in output.err
+    assert "--baseline" in output.err
 
 
 def test_capture_cli_returns_unique_field_and_saved_baseline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -3,7 +3,7 @@
 **Specification Version:** 0.1.0  
 **Document Status:** Draft  
 **Project Stage:** Early Implementation\
-**Implementation Status:** Baseline capture for the Windows workspace file-system domain is implemented; the verification chain is not.\
+**Implementation Status:** Windows baseline capture and the first real diagnostic verification fixture are implemented.\
 **Current MVP scope:** `capture → compare → classify → report` for real fixtures; USN, VSS, signature anchors and external anchoring are not part of it. Development principles and scope: `docs/PRINCIPLES.md`.\
 **Normative Language:** English is normative; `SPEC.zh-CN.md` is a translation.  
 **Defined Terms:** Section 1.1  

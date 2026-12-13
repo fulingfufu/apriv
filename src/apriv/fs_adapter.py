@@ -1316,12 +1316,14 @@ def _capture_context(
     _require_open_context(context)
     matcher = _IgnoreMatcher(scope["ignore"], scope["case"])
     try:
-        entries, issues, ignored_count, _root_unstable = _scan_directory(
+        entries, issues, ignored_count, root_unstable = _scan_directory(
             context._handles[-1], context.scan_path, (), scope, matcher,
         )
     except _Unreadable as exc:
         raise CaptureError(f"workspace root is not enumerable: {exc.detail}") from exc
     _assert_root_identity(context)
+    if root_unstable:
+        raise CaptureError("workspace root changed while it was being enumerated")
     entries.sort(key=lambda entry: _path_bytes(entry["p"]))
     _check_collisions(entries, scope["case"])
     if not entries and not scope["expect_empty_root"]:

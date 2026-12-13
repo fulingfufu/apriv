@@ -8,7 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-**Status: early implementation.** Baseline capture for Windows workspace files is implemented; the verification chain is the current MVP target and is **not implemented yet** (`apriv verify` is a stub). USN, VSS, signature anchoring, external anchoring, databases and multi-agent coordination **do not exist** in this repository. Nothing here claims a completed rollback verifier. Current scope and development principles: [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
+**Status: early implementation.** Windows baseline capture and the first diagnostic verification fixture are working. USN, VSS, signature anchoring, external anchoring, databases and multi-agent coordination **do not exist** in this repository. See [docs/PRINCIPLES.md](docs/PRINCIPLES.md) for the current scope and development principles.
 
 ---
 
@@ -92,7 +92,7 @@ The normative documents are English. `SPEC.zh-CN.md` is the only translation; th
 
 Early implementation. Version 0.1.0 defines three normative documents — the specification, the policy schema, and the workspace file-system domain profile — and the Windows workspace adapter plus baseline capture are implemented against them.
 
-**Current MVP scope** (see [docs/PRINCIPLES.md](docs/PRINCIPLES.md)): one real fixture must complete the loop `capture → compare → classify → report` and yield `PASS`, `DRIFT` or `UNKNOWN`. That loop is **not implemented yet**.
+The first real fixture completes `capture → compare → classify → report` on a non-empty NTFS directory. Rewriting a regular file with different bytes of the same length yields `DIFFERENCES` and a diagnostic `UNKNOWN` under the default policy. See [docs/PROGRESS.md](docs/PROGRESS.md) for the fixture and test results.
 
 Implemented:
 
@@ -103,12 +103,9 @@ Implemented:
 - NTFS directory enumeration through pinned directory handles, with each entry bound to the object that is opened by its 128-bit file identity.
 - File content read and hashed on the same verified handle.
 - Counting of ignored subtrees through handle enumeration.
+- Diagnostic verification via `apriv verify --root ROOT --baseline RECORD`, where `RECORD` is the saved `record.json`. A completed `UNKNOWN` report is written to stdout with exit code `2`. Operational failures use exit code `1` and stderr.
 
-Not implemented yet (this is the MVP work):
-
-- The end-to-end verification chain: `apriv verify` is a stub and returns 2.
-- State comparison, PASS/DRIFT/UNKNOWN classification, and report generation.
-- Baseline trust evaluation and policy enforcement.
+Trusted `PASS` and `DRIFT` and custom policy instances remain outside the implemented path.
 
 Absent by design, outside the current scope (do not read these as pending work):
 

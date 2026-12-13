@@ -1,125 +1,60 @@
 # APRIV 进度备忘（权威状态文件 · 产品主线）
 
-> 记录**当前状态**与**下一步从哪里开始**，不做历史日志；每次更新**完整覆写**。
-> **最后更新**：2026-12-13（文档原则对齐轮）
+> 记录当前状态与交接位置，每轮完整覆写。
+> 最后更新于 2026-12-13（MVP 首个真实比较闭环）。
 
----
+## 当前状态
 
-## 1. 现在在哪
+本轮从 `F:\APRIV\apriv` 的干净工作树开始，HEAD 为 `7ce94261ffd953015bcfa7432253ad6228f74a72`。按开发原则与本轮任务转述的 Kimi 定点意见实施。首个真实普通文件 fixture 已跑通 `capture → compare → classify → report`。
 
-- **当前目标**：做出 MVP 核心链路 —— `capture → compare → classify → report`，用一个真实 fixture 跑通并正确输出 `PASS` / `DRIFT` / `UNKNOWN`。
-- **最高指导**：[docs/PRINCIPLES.md](PRINCIPLES.md)（五条开发原则 + MVP 范围 + fail-closed 底线）。与其他文档冲突时以它为准。
-- **本轮性质**：**文档对齐**（把原则并入文档、修正与实际实现不符之处）。**未改产品代码、未推进实现、未 commit**。
-- **实现现状一句话**：采集侧做完；`compare` / `classify` / `policy` / `report` / `verify` 仍是空壳，`apriv verify` 返回 2。
+Fixture 在非空 NTFS 工作区创建 `payload/state.bin`，先把 `alpha\n` 采集为基线，再原地覆写为 `omega\n`。两侧均为 6 字节。`verify` 加载已保存的基线记录和 Manifest，用相同 scope 重新采集，按 `p` 配对后凭两侧实际 SHA-256 产生一条 `CONTENT_CHANGED`。默认 Policy 下得到 `comparison.performed = true`、`comparison.outcome = DIFFERENCES`、`result = UNKNOWN` 和 `diagnostic_only = true`。
 
-## 2. 本轮（2026-12-13 文档原则对齐轮）做了什么
+报告将文件差异列在 `discrepancies`，将受保护引用、基线维度和其他门槛列在 `result_reasons`。首因是 `integrity_reference`。报告提供基线记录、两侧 Manifest、完整 Policy 实例和摘要，供离线复核。基线选择与存储读回校验只确认选中的参考及其内部一致性。
 
-1. 新增 `docs/PRINCIPLES.md`：五条原则原文、MVP 唯一目标与"可运行"四条判据、**默认策略下 PASS 不可达**的事实与处理方式、明确不在当前范围的清单、五条 fail-closed 底线、文档角色表、修订纪律。
-2. `README.md` / `README.zh-CN.md`（**中英成对**）：状态横幅与"项目状态"一节改写为 MVP 链路口径；把 USN/VSS/签名/外部锚定/数据库/多 Agent 单列为"**当前范围之外、本就不存在**"；文档索引补 `docs/PRINCIPLES.md`。
-3. `docs/SPEC.md` / `docs/SPEC.zh-CN.md`（**中英成对**，各 +1 行）：状态横幅补"当前 MVP 范围"，指向 `docs/PRINCIPLES.md`。**规范条文未改。**
-4. `docs/SESSION_HANDOFF_2026-12-11.md`：顶部加**历史标注**——其三批整改顺序与"须先取得 GPT 裁定"属历史流程，不再作为当前阻塞/开工前置；其中仍成立的技术事实继续有效。
-5. 本文件完整覆写。
-6. **未改**：`docs/MANIFEST.md`、`docs/POLICY.md`（其状态横幅已如实写明"验证链路未实现"，无需改）、`docs/reviews/kimi-stage1-final.md`（审查原文不改）、`research/windows/PROGRESS.md`（并行研究线，不得改）、`src/`、`tests/`、`conformance/`。
+## 本轮变更
 
-## 3. 修改文件清单（本轮，全部为文档）
+- `compare.py` 实现校验后的路径 join。差异与覆盖缺口独立记录，同尺寸文件必须有双侧哈希才能产生内容差异。发现 scope 不同或路径有歧义时退出操作。
+- `policy.py` 接入 `POLICY.md` §1 的完整默认实例，`classify.py` 按 `MANIFEST.md` §11.2 收集和排列适用的原因。当前路径以本地读回和采集为证据，基线信任门槛未满足。
+- `verify.py`、`report.py` 和 `cli.py` 接通工作区重采集与 JSON 报告。`apriv verify --root ROOT --baseline RECORD` 使用显式选择的 `record.json`。成功生成诊断性 `UNKNOWN` 时 stdout 含报告、退出码为 `2`。整体操作失败时 stderr 含错误、退出码为 `1`，无报告及 verdict。
+- `fs_adapter.py` 消费原已计算的根目录不稳定信号。检测到根扫描不稳定时抛出 `CaptureError`。可合法记录的普通文件读取失败仍保留 `obs` 和枚举大小，由 join 形成 `COVERAGE_GAP` 并贡献 `coverage_gap` 原因。
+- `tests/test_verify.py` 新增真实同尺寸覆写、实际文件读取失败和整体操作失败断言。`tests/test_cli.py` 将旧空壳断言改为显式基线与工作区参数检查。
+- `PRINCIPLES.md` 定点澄清可记录读取失败、整体操作失败、ADS／硬链接的披露边界。中英文 README 和规范状态栏同步首个 fixture 状态。沿用现有 Manifest、Policy、报告版本及 canonical/hash 契约。
 
-| 文件 | 动作 | 行数 | 修改后 sha256（前 12 位） |
-|---|---|---|---|
-| `docs/PRINCIPLES.md` | **新增** | 91 | `ed49900907e8` |
-| `README.md` | 修改（状态横幅、项目状态、文档索引） | 124 | `d09ba94b1b15` |
-| `README.zh-CN.md` | 修改（同上，中英成对） | 124 | `8fc38c53eabf` |
-| `docs/SPEC.md` | 修改（仅状态横幅 +1 行） | 796 | `f3d70138fae7` |
-| `docs/SPEC.zh-CN.md` | 修改（同上，中英成对） | 796 | `67347b71ea5d` |
-| `docs/SESSION_HANDOFF_2026-12-11.md` | 修改（顶部历史标注） | 674 | `60e4ff29b831` |
-| `docs/PROGRESS.md` | 完整覆写 | 125 | —（本文件自身；哈希由 `git`／`sha256sum` 现场计算，不写自引用值） |
-| `docs/MANIFEST.md` | **未改** | 760 | `a10b59726dbd` |
-| `docs/POLICY.md` | **未改** | 224 | `9db76afd073d` |
+## 实际执行结果
 
-> 中英成对校验：`README.md` 与 `README.zh-CN.md` 同为 124 行；`SPEC.md` 与 `SPEC.zh-CN.md` 同为 796 行。
-> 上一轮（及更早）文档中记录的四份规范哈希属于**改动前**状态；以本表"修改后"为准比较本轮差异。
+测试环境为 Windows、NTFS（`C:\Temp`）、Python 3.11.9 和 pytest 9.2.0。以下命令在 `F:\APRIV\apriv` 运行。
 
-## 4. MVP 当前状态（实施视角）
-
-| 环节 | 实现 | 代码位置 | 说明 |
-|---|---|---|---|
-| capture | **已实现** | `src/apriv/fs_adapter.py`、`manifest.py`、`baseline.py` | 钉住目录句柄枚举、128 位身份绑定、同句柄哈希、忽略子树计数 |
-| compare | **空壳** | `src/apriv/compare.py`（1 行 docstring） | 无 join、无记录生成 |
-| classify | **空壳** | `src/apriv/classify.py`（5 行） | 无四组合表、无原因收集 |
-| policy | **空壳** | `src/apriv/policy.py`（4 行） | 无校验、无默认实例 |
-| report | **空壳** | `src/apriv/report.py`（1 行） | 无报告序列化 |
-| verify | **空壳** | `src/apriv/verify.py`（4 行）；`cli.py:66` `return 2` | 端到端不可用 |
-
-**结论**：MVP 的"可运行闭环"**尚未成立**；本轮只做文档对齐，**没有**推进实现。
-
-## 5. 尚未解决、且确实影响 MVP 的问题（必须保留处理）
-
-> 只列会直接影响 MVP 的**正确性、fail-closed 行为或结论可信度**的问题。其余（未来架构、形式完善、非 MVP 能力）不在本表，也不作为阻塞。
-
-| # | 问题 | 影响 | 位置／依据 |
-|---|---|---|---|
-| M-1 | **空 `entries` 语义缺陷（末文件删除拿不到 DRIFT）** | 采集层对空树抛 `CaptureError`、向量层判 `invalid_manifest`，"回滚把唯一文件删掉"退化为操作错误 ⇒ fail-closed 与 DRIFT 判断都错 | `fs_adapter.py:1327-1330`；`MANIFEST` §10.1 L360、§2.4；核查报告 F-17 |
-| M-2 | **`expect_empty_root` 锁在 `scope` 里** | 观测端无法在不触发 `scope_mismatch` 的前提下表达"根可枚举但为空" | `MANIFEST` §4.1 L181/L188 |
-| M-3 | **根目录稳定性信号被丢弃** | 采集期间根下增删不披露 ⇒ 混合状态可被当成干净树 | `fs_adapter.py:1319`（`_root_unstable` 无使用） |
-| M-4 | **`lt` + `obs` 无合法表示（P1-05）** | 链接目标读失败只能靠"改类型"绕开，语义被悄悄改写，可能误出 `TYPE_CHANGED` | `MANIFEST` §3.1 L101 ↔ §10.2 L404；`fs_adapter.py:1027-1036` |
-| M-5 | **部分失败无 reason token（P1-03）** | 合法 UNKNOWN 可能出现空原因，或该阻断 PASS 的条件没 token ⇒ 判定不可复核 | `MANIFEST` §10.4、§11.2；核查报告 F-06 |
-| M-6 | **SPEC 与 POLICY 对"缺字段"规定相反（P1-01）** | 同一输入在两侧分别"套默认"与"判非法"，MVP 无法给唯一结论 | `SPEC` L359 ↔ `POLICY` §3 L86 |
-| M-7 | **ADS / 硬链接当前完全不可见** | 存在命名流或外部硬链接时既不探测也不披露 ⇒ 可能把不可见状态当 MATCH | `fs_adapter.py` 无 `FileStreamInformation`；`NumberOfLinks` 定义于 `:589` 未使用 |
-| M-8 | **基线存储"根外"检查是纯词法判断** | 无法证明"被评估方无写路径"；报告里的 arrangement 只能是 `declared_only` | `baseline.py:30-31`、`:150` |
-
-**处理纪律**：以上八项都要在 MVP 阶段解决或**显式披露**（能披露的先披露，不隐瞒）。它们与"跑通优先"不冲突——跑通可以先用 `UNKNOWN` 如实报告，但**不得**用模糊措辞把 M-1/M-3/M-7 掩盖过去。
-
-## 6. 明确不在当前范围（如实标注"不存在"，不转为工作要求）
-
-USN 一致性采集、VSS 快照、签名锚点与密钥管理、外部锚定、权限域（DACL/Owner）比较、ADS 内容验证、数据库、多 Agent 协作、0.2 文档族与 46 行 `MVP-WIN` 验收集。
-
-- 它们在 `docs/PRINCIPLES.md` §3 有逐项状态表（全部"不存在／未实施"）。
-- `README` 已把它们单列为"当前范围之外、本就不存在"，**不要读成待办**。
-- `F:\APRIV\` 下的统一稿 v1.0/v1.0.1 与 KIR 报告属**设计稿与外部审查材料**，不构成当前 MVP 的阻塞清单；其中的 Q/V 清单只在做对应能力时才需要打开。
-
-## 7. 关于 PASS 的诚实说明
-
-`MANIFEST` §8.1 规定 0.1.0 不得把 `integrity` 记为 `established`，默认策略又要求受保护完整性引用。因此：
-
-- **默认策略**下，MVP 跑通后的诚实结果是 `UNKNOWN`（原因含 `integrity_reference`/`unsigned_baseline`/`baseline_dimension:*`）；
-- 若要观察 PASS，必须**显式声明宽松 Policy** 并在 `limitations` 逐条列明放宽项；
-- **禁止**为凑 PASS 改默认策略或伪造锚点。
-
-## 8. 下一步（唯一）
-
-1. 由用户审阅本轮文档 diff 并决定是否 commit（**DSH 不自行提交**）。
-2. 用户确认后，把本轮文档与 `docs/PRINCIPLES.md` 交 **Kimi 独立审查**；审查范围仅限三类：违反开发原则、影响 MVP 实现/验证/可信度、文档与实现的事实冲突。审查材料清单见 `F:\APRIV\APRIV_KIMI_REVIEW_MATERIALS_DOCS_ALIGNMENT.md`。
-3. 审查通过后，才进入 MVP 实现（`compare → classify → report → verify`），按"M-1……M-8"逐项处理，期间不引入 USN/VSS/签名等非 MVP 能力。
-
-## 9. 当前 Git 状态（本轮实测）
-
-```
-repo   : F:\APRIV\apriv
-branch : main
-HEAD   : 51dda0f0835957ca408f0a3438a40b12d32eaea2  ("1213"，2026-12-13 02:50:27)
-status : M  README.md
-         M  README.zh-CN.md
-         M  docs/SPEC.md
-         M  docs/SPEC.zh-CN.md
-         M  docs/SESSION_HANDOFF_2026-12-11.md
-         M  docs/PROGRESS.md
-         ?? docs/PRINCIPLES.md
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/test_verify.py tests/test_cli.py
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-- 本轮**未**执行任何 Git 写操作；提交由用户完成。
-- `src/`、`tests/`、`conformance/`、`research/windows/` **均未改动**。
-
-## 10. 交接状态
-
-| 项 | 状态 |
+| 验证 | 实测结果 |
 |---|---|
-| 文档与原则 | 已对齐（PRINCIPLES 新增，README 中英、SPEC 中英、SESSION_HANDOFF 标注，PROGRESS 覆写） |
-| 正式规范条文 | 未改（仅 SPEC 状态横幅 +1 行，中英成对） |
-| 产品代码 | 未改 |
-| MVP 实现 | 未推进（verify 仍返回 2） |
-| 历史材料 | 保留；`reviews/kimi-stage1-final.md` 原文未动 |
-| 待用户 | 审阅 diff、决定 commit、决定是否交 Kimi 审查 |
-| 已知 MVP 阻塞 | M-1～M-8（见 §5），其中 M-1/M-3/M-7 属"必须披露或必须修"的硬项 |
+| 改动前全量回归 | 145 passed，1 skipped |
+| 本轮定向回归 | 10 passed。两次同尺寸验证均得到相同差异条目及原因顺序，覆盖缺口为空。基线存储字节保持一致 |
+| 真实读取失败 | Windows 字节范围锁使 `ReadFile` 返回 `winerror=33`。观测条目保留 `obs=io_error`，报告为 `MATCH + UNKNOWN`，含一条 `COVERAGE_GAP`、无 `CONTENT_CHANGED` |
+| 整体操作失败 | 已存 Manifest 哈希不合法、空观测不能形成当前 scope 的合法 Manifest、注入 join I/O 错误、注入根不稳定信号四种断言均通过。各次退出 `1`、stdout 为空 |
+| 本轮全量回归 | 151 passed，1 skipped，0 failed |
+| 独立命令行复跑 | 实际运行 `python -m apriv capture` 一次、`python -m apriv verify` 两次，退出码分别是 `0`、`2`、`2`。两份报告的比较结果、单条差异、覆盖缺口和完整原因序列相同 |
 
----
+全量回归唯一跳过项为既有的符号链接测试。Windows 返回 `WinError 1314`，当前账号缺少创建链接的权限，属环境限制。新增真实 fixture 在非 Windows 平台标记为不适用，本机所有新增用例均实际执行。
 
-`MVP = capture → compare → classify → report — DOCS ALIGNED — IMPLEMENTATION NOT STARTED`
+两次 CLI 报告的原因顺序均为 `integrity_reference`、`unsigned_baseline`、`baseline_dimension:capture_context`、`baseline_dimension:completeness`、`baseline_dimension:integrity`、`baseline_dimension:provenance`、`baseline_dimension:relevance`、`control_level`、`isolation_level`、`quiescence`。
+
+## 尚未覆盖与已知事项
+
+首个普通文件诊断闭环已完成。可信 `PASS`／`DRIFT`、自定义 Policy 校验、其他比较边界及原 0.1 conformance fixture 集仍待独立实现或验证。已存基线校验沿用 `load_baseline` 的操作错误出口，尚无可读非法候选的单独 V 类报告分支。
+
+| # | 当前状态 |
+|---|---|
+| M-1 | 末文件删除导致空观测时，现有 scope 与空 `entries` 约束仍使采集失败。首个 fixture 使用非空目录 |
+| M-2 | `expect_empty_root` 仍绑定在 `scope` 内。空根语义未在本轮变更 |
+| M-3 | 已处理根不稳定信号被丢弃的问题。检查仍受现行元数据稳定性检测边界约束 |
+| M-4 | `t=l` 的链接目标读取失败仍缺少不带 `lt` 的合法表示。对降型为带 `obs` 的 `t=o`，报告保留 gap，无法区分其与链接的类型时不确认 `TYPE_CHANGED`。链接边界未纳入本轮验收 |
+| M-5 | 当前诊断路径的 UNKNOWN 原因非空、顺序固定。通用 PASS 前置条件的 reason mapping 缺项仍待处理 |
+| M-6 | 默认实例具备全部字段。SPEC 与 POLICY 对自定义实例缺字段的规范冲突仍在 |
+| M-7 | **ADS／硬链接已有类别级域外限制声明。** 采集器没有逐对象 ADS 或硬链接数探测，报告显式保留这项限制 |
+| M-8 | 现有根外存储检查无法证明评估对象没有写路径。报告将用于本次判断的摘要标为仅在报告中持有 |
+
+完整 0.2 文档族与 `MVP-WIN` 全量验收集不属于本轮前置条件。当前实现范围见 [PRINCIPLES.md](PRINCIPLES.md)。变更留在工作树，待用户审阅决定是否提交。

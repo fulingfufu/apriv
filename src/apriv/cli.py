@@ -1,4 +1,4 @@
-"""Command-line interface for APRIV baseline capture."""
+"""Command-line interface for APRIV capture and diagnostic verification."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from . import __version__
 from .baseline import create_baseline
 from .models import AprivError
+from .verify import verify_workspace
 
 
 def _default_identity() -> str:
@@ -54,7 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
     capture.add_argument("--ignore", action="append", default=[], metavar="GLOB", help="glob-v1 exclusion; repeatable")
     capture.add_argument("--time-source-identity", default="Windows system clock")
 
-    commands.add_parser("verify", help="verify a workspace against a baseline (not implemented)")
+    verify = commands.add_parser("verify", help="compare a workspace against a saved baseline")
+    verify.add_argument("--root", required=True, help="workspace root directory to scan")
+    verify.add_argument("--baseline", required=True, metavar="RECORD", help="saved baseline record.json")
     return parser
 
 
@@ -62,7 +65,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "verify":
-        print("apriv verify: not implemented", file=sys.stderr)
+        try:
+            report = verify_workspace(root=args.root, record_path=args.baseline, identity=_default_identity())
+        except (AprivError, OSError, ValueError) as exc:
+            print(f"apriv verify: error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, sort_keys=True, separators=(",", ":")))
+        # The default-policy verification produces an UNKNOWN diagnostic report.
         return 2
     try:
         result = create_baseline(

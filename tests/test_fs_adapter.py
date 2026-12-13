@@ -1518,9 +1518,8 @@ class _FileReadFake:
     """A kernel32 proxy whose faults fire only on handles opened for one file.
 
     Handles are recognised by the name they were opened with, so a hook never
-    fires for the directory handles the scan also holds. The file handle is
-    closed before the parent directory is re-inspected, so a recycled handle
-    number can only ever affect the discarded root-unstable flag.
+    fires for the directory handles the scan also holds. The parent directory's
+    handle is held throughout the scan and cannot reuse the file handle number.
     """
 
     def __init__(self, real: object, suffix: str) -> None:
