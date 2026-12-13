@@ -8,7 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-**状态：早期实现阶段。** Windows 工作区文件的基线采集已实现，验证链路尚未实现。这里不声称这是已经完成的回滚验证器。
+**状态：早期实现阶段。** Windows 工作区文件的基线采集已实现；验证链路（`capture → compare → classify → report`）是当前 MVP 目标，**尚未实现**（`apriv verify` 仍是空壳）。USN、VSS、签名锚点、外部锚定、数据库、多 Agent 协作**在本仓库中不存在**。这里不声称这是已经完成的回滚验证器。当前范围与开发原则见 [docs/PRINCIPLES.md](docs/PRINCIPLES.md)。
 
 ---
 
@@ -84,12 +84,15 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - [docs/MANIFEST.md](docs/MANIFEST.md) —— 工作区文件系统域规定：清单 Schema、投影与根哈希、隐式不变量集合、比对、报告 Schema、一致性向量
 - [docs/POLICY.md](docs/POLICY.md) —— `policy/0.1`：每次 PASS 所依据的接受门槛
 - [docs/PROGRESS.md](docs/PROGRESS.md) —— 当前开发进度：已实现什么、未实现什么、下次从哪里接着做
+- [docs/PRINCIPLES.md](docs/PRINCIPLES.md) —— 开发原则与当前 MVP 范围（与其他文档冲突时以它为准）
 
 规范文档以英文为准。只有规格提供了中文译本；域规定与策略 Schema 仅以英文发布。
 
 ## 项目状态
 
 早期实现阶段。0.1.0 定义了三份规范文档——规格、策略 Schema、工作区文件系统域规定——Windows 工作区适配器与基线采集已按这些规范实现。
+
+**当前 MVP 范围**（见 [docs/PRINCIPLES.md](docs/PRINCIPLES.md)）：用一个真实 fixture 跑通 `capture → compare → classify → report`，并输出 `PASS`、`DRIFT` 或 `UNKNOWN`。该链路**尚未实现**。
 
 已实现：
 
@@ -101,13 +104,20 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - 在同一已验证句柄上读取文件内容并计算哈希。
 - 通过句柄枚举统计被忽略子树的数量。
 
-尚未实现：
+尚未实现（即当前 MVP 的工作）：
 
-- 端到端验证链路：`apriv verify` 仍是空壳。
-- 基线可信度评估与策略执行。
+- 端到端验证链路：`apriv verify` 仍是空壳，返回 2。
 - 状态比较、PASS/DRIFT/UNKNOWN 分类与报告生成。
+- 基线可信度评估与策略执行。
 
-目前没有评估结果。`MANIFEST.md` 第 12 节的 fixture 尚未接入测试框架；采集成功也不等于可信：已保存的基线记录 `trust_status: not_evaluated`。
+**当前范围之外、本就不存在（不要读成待办工作）**：
+
+- 基于 USN 日志的一致性采集；VSS 快照采集。
+- 签名锚点、密钥管理、外部锚定。
+- 权限域（DACL/Owner）比较；ADS 内容；硬链接语义。
+- 数据库、多 Agent 协作。
+
+目前没有评估结果。`MANIFEST.md` 第 12 节的 fixture 尚未接入测试框架；采集成功也不等于可信：已保存的基线记录 `trust_status: not_evaluated`。在默认策略下，在出现可信完整性引用之前，端到端的诚实结果是 `UNKNOWN`；见 `docs/PRINCIPLES.md` 第 2 节。
 
 ## 许可证
 

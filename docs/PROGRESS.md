@@ -1,117 +1,125 @@
 # APRIV 进度备忘（权威状态文件 · 产品主线）
 
 > 记录**当前状态**与**下一步从哪里开始**，不做历史日志；每次更新**完整覆写**。
-> **最后更新**：2026-12-13（阶段 1 · Kimi 审查归档后的交接准备轮）
+> **最后更新**：2026-12-13（文档原则对齐轮）
 
 ---
 
 ## 1. 现在在哪
 
-- **阶段**：阶段 1 —— 规范修订与验收。**仍未验收**。
-- **本子任务**：Kimi 独立审查报告归档后的**状态核对 + 明日交接准备**（只读核对 + 交接文档编写）。
-- **本轮性质**：**未整改、未修改设计、未推进阶段、未作验收决定**；不执行任何写操作以外的实验或 Git 操作。
-- **交接文档**：`F:\APRIV\APRIV_PHASE1_NEXT_DAY_HANDOFF.md`（本轮新建；明日据此开工）。
+- **当前目标**：做出 MVP 核心链路 —— `capture → compare → classify → report`，用一个真实 fixture 跑通并正确输出 `PASS` / `DRIFT` / `UNKNOWN`。
+- **最高指导**：[docs/PRINCIPLES.md](PRINCIPLES.md)（五条开发原则 + MVP 范围 + fail-closed 底线）。与其他文档冲突时以它为准。
+- **本轮性质**：**文档对齐**（把原则并入文档、修正与实际实现不符之处）。**未改产品代码、未推进实现、未 commit**。
+- **实现现状一句话**：采集侧做完；`compare` / `classify` / `policy` / `report` / `verify` 仍是空壳，`apriv verify` 返回 2。
 
-## 2. 本轮（2026-12-13 交接准备轮）实际完成的工作
+## 2. 本轮（2026-12-13 文档原则对齐轮）做了什么
 
-1. **读取并核对**六类材料：本文件、`交接1阶段.md`、统一稿 v1.0.1、**Kimi 独立审查报告 v1.0.1**、审查资料包、四份正式规范（清单与行数见交接文档 §8）。
-2. **逐条复核 KIR-001～KIR-016 所引用的行号与条文**（对统一稿 §8.4/§12/§14/§16/§17/§20 与 `MANIFEST` §10.3.x/§11、`SPEC` §10.2 做了定点只读核对），据此在交接文档 §2.2 给出"类型"分类建议与 §7 的冲突登记。
-3. **编写交接文档**：当前状态、Kimi 结果概览（16 项登记）、审查边界五分类、明日允许任务与顺序、禁止事项、开盘核对清单、材料冲突记录。
-4. **完整覆写本文件**。
-5. **未做**：未修改统一稿/v1.0、未修改正式规范、未修改代码/测试/conformance、未修改研究线文件、未跑实验/spike/测试、未执行 Git 写操作、未自行裁定 Q1–Q20、未宣布验收、未启动任何整改。
+1. 新增 `docs/PRINCIPLES.md`：五条原则原文、MVP 唯一目标与"可运行"四条判据、**默认策略下 PASS 不可达**的事实与处理方式、明确不在当前范围的清单、五条 fail-closed 底线、文档角色表、修订纪律。
+2. `README.md` / `README.zh-CN.md`（**中英成对**）：状态横幅与"项目状态"一节改写为 MVP 链路口径；把 USN/VSS/签名/外部锚定/数据库/多 Agent 单列为"**当前范围之外、本就不存在**"；文档索引补 `docs/PRINCIPLES.md`。
+3. `docs/SPEC.md` / `docs/SPEC.zh-CN.md`（**中英成对**，各 +1 行）：状态横幅补"当前 MVP 范围"，指向 `docs/PRINCIPLES.md`。**规范条文未改。**
+4. `docs/SESSION_HANDOFF_2026-12-11.md`：顶部加**历史标注**——其三批整改顺序与"须先取得 GPT 裁定"属历史流程，不再作为当前阻塞/开工前置；其中仍成立的技术事实继续有效。
+5. 本文件完整覆写。
+6. **未改**：`docs/MANIFEST.md`、`docs/POLICY.md`（其状态横幅已如实写明"验证链路未实现"，无需改）、`docs/reviews/kimi-stage1-final.md`（审查原文不改）、`research/windows/PROGRESS.md`（并行研究线，不得改）、`src/`、`tests/`、`conformance/`。
 
-## 3. Kimi 独立审查：已完成（结论：暂不可验收）
+## 3. 修改文件清单（本轮，全部为文档）
 
-- **报告**：`F:\APRIV\APRIV_KIMI_INDEPENDENT_REVIEW_v1.0.1.md`（416 行 / 46,709 字节），审查对象为统一稿 v1.0.1。
-- **最终意见**：**暂不可进入阶段 1 验收**。
-- **统计**：**P0=0、P1=14、P2=1、P3=1**（KIR-001～KIR-016，16 项，计数自洽）。
-- **报告自己划清的边界**：不以"代码未实现""还有实验没做"为笼统理由；`apriv verify` 返回 2 与无 runner **本身不被其用作新阻塞项**（属后续实现阶段）。
-- **建议保留的设计方向**（12 条）与**用户待裁定项**（Q1–Q20 + 新增 5 项）、**技术待验证项**（V1–V12 + 新增 6 项）已在交接文档 §2.3–§2.5 逐项登记；**这些均属审查意见，不是已批准的整改要求**。
+| 文件 | 动作 | 行数 | 修改后 sha256（前 12 位） |
+|---|---|---|---|
+| `docs/PRINCIPLES.md` | **新增** | 91 | `ed49900907e8` |
+| `README.md` | 修改（状态横幅、项目状态、文档索引） | 124 | `d09ba94b1b15` |
+| `README.zh-CN.md` | 修改（同上，中英成对） | 124 | `8fc38c53eabf` |
+| `docs/SPEC.md` | 修改（仅状态横幅 +1 行） | 796 | `f3d70138fae7` |
+| `docs/SPEC.zh-CN.md` | 修改（同上，中英成对） | 796 | `67347b71ea5d` |
+| `docs/SESSION_HANDOFF_2026-12-11.md` | 修改（顶部历史标注） | 674 | `60e4ff29b831` |
+| `docs/PROGRESS.md` | 完整覆写 | 125 | —（本文件自身；哈希由 `git`／`sha256sum` 现场计算，不写自引用值） |
+| `docs/MANIFEST.md` | **未改** | 760 | `a10b59726dbd` |
+| `docs/POLICY.md` | **未改** | 224 | `9db76afd073d` |
 
-## 4. GPT 独立复核：尚未完成
+> 中英成对校验：`README.md` 与 `README.zh-CN.md` 同为 124 行；`SPEC.md` 与 `SPEC.zh-CN.md` 同为 796 行。
+> 上一轮（及更早）文档中记录的四份规范哈希属于**改动前**状态；以本表"修改后"为准比较本轮差异。
 
-- 状态：**未开始**。不得把任何转述、本文件或交接文档写成"GPT 已复核/已确认"。
-- 明日第一件事：GPT 对 KIR-001～KIR-016 做独立复核（核对原始证据 → 五类归位 → 查依赖与重复 → 精简清单 → 单列用户决定项 → 用户确认后才决定是否下发整改）。
+## 4. MVP 当前状态（实施视角）
 
-## 5. 当前已知阻塞项
+| 环节 | 实现 | 代码位置 | 说明 |
+|---|---|---|---|
+| capture | **已实现** | `src/apriv/fs_adapter.py`、`manifest.py`、`baseline.py` | 钉住目录句柄枚举、128 位身份绑定、同句柄哈希、忽略子树计数 |
+| compare | **空壳** | `src/apriv/compare.py`（1 行 docstring） | 无 join、无记录生成 |
+| classify | **空壳** | `src/apriv/classify.py`（5 行） | 无四组合表、无原因收集 |
+| policy | **空壳** | `src/apriv/policy.py`（4 行） | 无校验、无默认实例 |
+| report | **空壳** | `src/apriv/report.py`（1 行） | 无报告序列化 |
+| verify | **空壳** | `src/apriv/verify.py`（4 行）；`cli.py:66` `return 2` | 端到端不可用 |
 
-**阶段 1 验收阻塞（Kimi 判定，待 GPT 复核确认）**
+**结论**：MVP 的"可运行闭环"**尚未成立**；本轮只做文档对齐，**没有**推进实现。
 
-| 类别 | 内容 |
-|---|---|
-| 判定语义 | KIR-001（30 行 DRIFT 违反 T gate）、KIR-002（`assurance` 与 P 类语义冲突）、KIR-003（原因数组不可推出／18 行缺 `coverage_gap`／33 行非唯一） |
-| 一致性机制 | KIR-004（USN 与 VSS 混用同一期望，Q3 未定则期望不唯一） |
-| 信任与证据 | KIR-009（历史隔离未闭合）、KIR-010（探针语义不足）、KIR-011（证据引用/签名绑定/R1 边界）、KIR-015（anchor 与事件链字节级、防重放） |
-| 原因模型与 Policy | KIR-012（P1-03 两类失败遗漏、无效 Policy 报告分支缺失） |
-| 验收集 | KIR-005（同 SID／C2／recovery point／不变 junction 缺失）、KIR-006（F 映射未交付）、KIR-007（M2 六个结构无 fixture）、KIR-008（unsupported 状态机含糊） |
-| 语义/范围 | KIR-013（探测不可用"降为披露"与 fail-closed 铁律冲突）、KIR-014（profile/`baseline_intent`/根错误载体未版本化闭合） |
-| 编辑性（非单独阻塞） | KIR-016（交叉引用、计数、"未跟踪"、`consistent.state`、9/10 项不一致） |
+## 5. 尚未解决、且确实影响 MVP 的问题（必须保留处理）
 
-**本次材料冲突（不消解，待 GPT 判定）**：①KIR-014 定级 P2 但其"阻止验收=是"；②"用户亲自提交"的证据强度差异；③`cli.py:64-66` 与 `cli.py:66` 的行号区间差异；④统一稿内部陈旧表述（§9.4/§20.1 "未跟踪"、§20.1 "39 行"、§17 "Q1–Q12"、§14.6 "9 项"）。详见交接文档 §7。
+> 只列会直接影响 MVP 的**正确性、fail-closed 行为或结论可信度**的问题。其余（未来架构、形式完善、非 MVP 能力）不在本表，也不作为阻塞。
 
-## 6. 待用户裁定（Q1–Q20 + 新增 5 项）
+| # | 问题 | 影响 | 位置／依据 |
+|---|---|---|---|
+| M-1 | **空 `entries` 语义缺陷（末文件删除拿不到 DRIFT）** | 采集层对空树抛 `CaptureError`、向量层判 `invalid_manifest`，"回滚把唯一文件删掉"退化为操作错误 ⇒ fail-closed 与 DRIFT 判断都错 | `fs_adapter.py:1327-1330`；`MANIFEST` §10.1 L360、§2.4；核查报告 F-17 |
+| M-2 | **`expect_empty_root` 锁在 `scope` 里** | 观测端无法在不触发 `scope_mismatch` 的前提下表达"根可枚举但为空" | `MANIFEST` §4.1 L181/L188 |
+| M-3 | **根目录稳定性信号被丢弃** | 采集期间根下增删不披露 ⇒ 混合状态可被当成干净树 | `fs_adapter.py:1319`（`_root_unstable` 无使用） |
+| M-4 | **`lt` + `obs` 无合法表示（P1-05）** | 链接目标读失败只能靠"改类型"绕开，语义被悄悄改写，可能误出 `TYPE_CHANGED` | `MANIFEST` §3.1 L101 ↔ §10.2 L404；`fs_adapter.py:1027-1036` |
+| M-5 | **部分失败无 reason token（P1-03）** | 合法 UNKNOWN 可能出现空原因，或该阻断 PASS 的条件没 token ⇒ 判定不可复核 | `MANIFEST` §10.4、§11.2；核查报告 F-06 |
+| M-6 | **SPEC 与 POLICY 对"缺字段"规定相反（P1-01）** | 同一输入在两侧分别"套默认"与"判非法"，MVP 无法给唯一结论 | `SPEC` L359 ↔ `POLICY` §3 L86 |
+| M-7 | **ADS / 硬链接当前完全不可见** | 存在命名流或外部硬链接时既不探测也不披露 ⇒ 可能把不可见状态当 MATCH | `fs_adapter.py` 无 `FileStreamInformation`；`NumberOfLinks` 定义于 `:589` 未使用 |
+| M-8 | **基线存储"根外"检查是纯词法判断** | 无法证明"被评估方无写路径"；报告里的 arrangement 只能是 `declared_only` | `baseline.py:30-31`、`:150` |
 
-- **Q1–Q20**（统一稿 §16.2）：Q1 信任配置 · Q2 同 SID 硬规则 · Q3 一致性机制首选（待 V3/V4）· Q4 交付分期 · Q5 权限域+kind · Q6 Owner · Q7 Group SID · Q8 SACL · Q9 `ENCRYPTED` · Q10 `COMPRESSED/SPARSE` · Q11 平台范围 · Q12 ADS/硬链接 · Q13 根对象 · Q14 诊断态（`assurance`）· Q15 验收口径 · Q16 C2 示例 · Q17 写探针 · Q18 非空 `ignore` · Q19 R1/R2 边界 · Q20 命名空间分工。
-- **Kimi 新增 5 项**：P 类与可信 DRIFT 的关系（KIR-002）；历史信任前提（KIR-009）；探测不可用的产品降级（KIR-013）；事件防重放与密钥生命周期范围（KIR-015）；无效 Policy 的报告外观（KIR-012）。
-- **纪律**：统一稿的推荐值**不等于**已批准；DSH 不得自行裁定。
+**处理纪律**：以上八项都要在 MVP 阶段解决或**显式披露**（能披露的先披露，不隐瞒）。它们与"跑通优先"不冲突——跑通可以先用 `UNKNOWN` 如实报告，但**不得**用模糊措辞把 M-1/M-3/M-7 掩盖过去。
 
-## 7. 待技术验证（V1–V12 + 新增 6 项，全部 UNKNOWN）
+## 6. 明确不在当前范围（如实标注"不存在"，不转为工作要求）
 
-V1（含 V2）ADS/硬链接探测 · V3 USN S-1～S-6 · V4 VSS 权限/副作用/身份 · V5 CNG 密钥隔离 · V6 写探针（**须含正反控制**）· V7 根 `unstable` 证据化 · V8 `sd-canon` 稳定性 · V9 目录大小写标志 API · V10 C2 可实证 · V11 部署前置（只记录事实）· V12 条件 ACE 出现率与可解析性。
-Kimi 新增：机制专用 oracle（USN 窗口 vs VSS 快照点）· 历史隔离证据 · 探针正反控制 · 证据包删换/混合/重放 · 独立 SD 交叉向量 · `MVP-WIN-13` 输入路径归属。
+USN 一致性采集、VSS 快照、签名锚点与密钥管理、外部锚定、权限域（DACL/Owner）比较、ADS 内容验证、数据库、多 Agent 协作、0.2 文档族与 46 行 `MVP-WIN` 验收集。
 
-## 8. 明日允许执行的下一项任务（仅此一项，完成即停）
+- 它们在 `docs/PRINCIPLES.md` §3 有逐项状态表（全部"不存在／未实施"）。
+- `README` 已把它们单列为"当前范围之外、本就不存在"，**不要读成待办**。
+- `F:\APRIV\` 下的统一稿 v1.0/v1.0.1 与 KIR 报告属**设计稿与外部审查材料**，不构成当前 MVP 的阻塞清单；其中的 Q/V 清单只在做对应能力时才需要打开。
 
-**GPT 独立复核 KIR-001～KIR-016**（用户主持）。DSH 在获用户明确下发前**不执行任何修订**；如用户下发，必须先明确"改哪些文件、改到什么程度、验收口径"。
+## 7. 关于 PASS 的诚实说明
 
-## 9. 当前禁止事项
+`MANIFEST` §8.1 规定 0.1.0 不得把 `integrity` 记为 `established`，默认策略又要求受保护完整性引用。因此：
 
-- 不修改统一稿 v1.0.1 / v1.0；不新建版本。
-- 不修改正式规范（`SPEC.md`、`SPEC.zh-CN.md`、`MANIFEST.md`、`POLICY.md`）。
-- 不修改代码、测试、`conformance/`。
-- 不修改并行 Windows 研究线文件（`research/windows/PROGRESS.md`）。
-- 不执行实验、spike、系统探针或有副作用操作。
-- 不执行 Git 写操作（add/commit/push/reset/checkout/merge/rebase）。
-- 不自行裁定 Q1–Q20 与新增 5 项；不把建议写成已批准。
-- 不宣布阶段 1 验收；不进入阶段 2；不开始实现。
-- 不擅自调整 P1 批次顺序（第一批 P1-01/02/04 → 第二批 P1-03/05 → 第三批 P2/P3-02）。
+- **默认策略**下，MVP 跑通后的诚实结果是 `UNKNOWN`（原因含 `integrity_reference`/`unsigned_baseline`/`baseline_dimension:*`）；
+- 若要观察 PASS，必须**显式声明宽松 Policy** 并在 `limitations` 逐条列明放宽项；
+- **禁止**为凑 PASS 改默认策略或伪造锚点。
 
-## 10. 统一稿与关键文件位置
+## 8. 下一步（唯一）
 
-| 物 | 路径 | 状态 |
-|---|---|---|
-| 统一稿 v1.0.1 | `F:\APRIV\APRIV_WINDOWS_FILE_DOMAIN_MVP_UNIFIED_DRAFT_v1.0.1.md`（1259 行） | 审查对象；本轮未修改 |
-| 统一稿 v1.0 | `F:\APRIV\APRIV_WINDOWS_FILE_DOMAIN_MVP_UNIFIED_DRAFT.md`（1114 行） | 基线，保留未覆盖 |
-| Kimi 审查报告 | `F:\APRIV\APRIV_KIMI_INDEPENDENT_REVIEW_v1.0.1.md`（416 行） | 已完成 |
-| 审查资料包 | `F:\APRIV\APRIV_KIMI_INDEPENDENT_REVIEW_PACKAGE.md` | 路径清单，无结论 |
-| 明日交接文档 | `F:\APRIV\APRIV_PHASE1_NEXT_DAY_HANDOFF.md` | 本轮新建 |
-| 三份原提案 A/B/C | `F:\APRIV\APRIV-MVP-DEFINITION-v1.md`／`APRIV_WINDOWS_FILE_DOMAIN_MINIMAL_MVP.md`／`APRIV-文件域最小闭环MVP定义.md` | 已迁移至同级，旧路径失效 |
+1. 由用户审阅本轮文档 diff 并决定是否 commit（**DSH 不自行提交**）。
+2. 用户确认后，把本轮文档与 `docs/PRINCIPLES.md` 交 **Kimi 独立审查**；审查范围仅限三类：违反开发原则、影响 MVP 实现/验证/可信度、文档与实现的事实冲突。审查材料清单见 `F:\APRIV\APRIV_KIMI_REVIEW_MATERIALS_DOCS_ALIGNMENT.md`。
+3. 审查通过后，才进入 MVP 实现（`compare → classify → report → verify`），按"M-1……M-8"逐项处理，期间不引入 USN/VSS/签名等非 MVP 能力。
 
-## 11. 当前 Git 状态（本轮实测）
+## 9. 当前 Git 状态（本轮实测）
 
 ```
 repo   : F:\APRIV\apriv
 branch : main
-HEAD   : 8ba9c4cca02430c66dbe2887f47bbf2fe8ab99e6  ("安全研究进度加入"，2026-12-13 02:16:31，用户提交)
-status : M  docs/PROGRESS.md   ← 本文件（本轮完整覆写，尚未提交）
+HEAD   : 51dda0f0835957ca408f0a3438a40b12d32eaea2  ("1213"，2026-12-13 02:50:27)
+status : M  README.md
+         M  README.zh-CN.md
+         M  docs/SPEC.md
+         M  docs/SPEC.zh-CN.md
+         M  docs/SESSION_HANDOFF_2026-12-11.md
+         M  docs/PROGRESS.md
+         ?? docs/PRINCIPLES.md
 ```
 
 - 本轮**未**执行任何 Git 写操作；提交由用户完成。
-- 四份规范哈希与交接记录一致（未变）；`src/`、`tests/`、`conformance/`、`research/windows/` 均未改动。
-- 上一轮（v1.0.1 修订轮）对本文件的覆写**未被提交**，其内容在本次覆写前已被本文件 §2／§10 摘要承接（关键结论亦保留在统一稿 §21 修订记录中）。
+- `src/`、`tests/`、`conformance/`、`research/windows/` **均未改动**。
 
-## 12. 本轮文件变更清单（仅两项）
+## 10. 交接状态
 
-| 文件 | 动作 |
+| 项 | 状态 |
 |---|---|
-| `F:\APRIV\APRIV_PHASE1_NEXT_DAY_HANDOFF.md` | 新建 |
-| `F:\APRIV\apriv\docs\PROGRESS.md` | 完整覆写（未提交） |
+| 文档与原则 | 已对齐（PRINCIPLES 新增，README 中英、SPEC 中英、SESSION_HANDOFF 标注，PROGRESS 覆写） |
+| 正式规范条文 | 未改（仅 SPEC 状态横幅 +1 行，中英成对） |
+| 产品代码 | 未改 |
+| MVP 实现 | 未推进（verify 仍返回 2） |
+| 历史材料 | 保留；`reviews/kimi-stage1-final.md` 原文未动 |
+| 待用户 | 审阅 diff、决定 commit、决定是否交 Kimi 审查 |
+| 已知 MVP 阻塞 | M-1～M-8（见 §5），其中 M-1/M-3/M-7 属"必须披露或必须修"的硬项 |
 
-## 13. 别踩的坑（沿用）
+---
 
-- 两份进度文件分工：本文件＝**产品主线**；`research/windows/PROGRESS.md`＝**并行研究线**（已入库）。互不替代。
-- 三份原提案旧路径（`D:\dshworkspace\aiwork\…`、`C:\Temp\opencode\…`）已失效。
-- bash 在 `F:\APRIV` 写文件/移动文件会被沙箱拒绝；用 `pwsh` 或写文件工具。
-- `F:\APRIV\.p02\` 的 spike 脚本无落盘结论，任何"已实测"转述必须标"待核实"。
-- `docs/PROGRESS.md` 的旧版本（记录 HEAD `59dacd3`）在 `62f0d75` 及其之前的历史中，**不得**再作状态源。
-- 未提交的改动不要 `commit`／`push`，除非用户明确要求。
+`MVP = capture → compare → classify → report — DOCS ALIGNED — IMPLEMENTATION NOT STARTED`

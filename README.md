@@ -8,7 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-**Status: early implementation.** Baseline capture for Windows workspace files is implemented; the verification chain is not. Nothing here claims a completed rollback verifier.
+**Status: early implementation.** Baseline capture for Windows workspace files is implemented; the verification chain is the current MVP target and is **not implemented yet** (`apriv verify` is a stub). USN, VSS, signature anchoring, external anchoring, databases and multi-agent coordination **do not exist** in this repository. Nothing here claims a completed rollback verifier. Current scope and development principles: [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 
 ---
 
@@ -84,12 +84,15 @@ APRIV is not a file comparison tool. It is an attempt to specify the structured,
 - [docs/MANIFEST.md](docs/MANIFEST.md) — workspace file-system domain profile: manifest schema, projection and root hash, implicit invariant set, comparison, report schema, conformance vectors
 - [docs/POLICY.md](docs/POLICY.md) — `policy/0.1`: the acceptance thresholds every PASS is evaluated against
 - [docs/PROGRESS.md](docs/PROGRESS.md) — current development status: what is implemented, what is not, and where work resumes
+- [docs/PRINCIPLES.md](docs/PRINCIPLES.md) — development principles and the current MVP scope (governs when other documents conflict)
 
 The normative documents are English. `SPEC.zh-CN.md` is the only translation; the domain profile and the policy schema are published in English only.
 
 ## Project status
 
-Early implementation stage. Version 0.1.0 defines three normative documents — the specification, the policy schema, and the workspace file-system domain profile — and the Windows workspace adapter plus baseline capture are implemented against them.
+Early implementation. Version 0.1.0 defines three normative documents — the specification, the policy schema, and the workspace file-system domain profile — and the Windows workspace adapter plus baseline capture are implemented against them.
+
+**Current MVP scope** (see [docs/PRINCIPLES.md](docs/PRINCIPLES.md)): one real fixture must complete the loop `capture → compare → classify → report` and yield `PASS`, `DRIFT` or `UNKNOWN`. That loop is **not implemented yet**.
 
 Implemented:
 
@@ -101,13 +104,20 @@ Implemented:
 - File content read and hashed on the same verified handle.
 - Counting of ignored subtrees through handle enumeration.
 
-Not implemented yet:
+Not implemented yet (this is the MVP work):
 
-- The end-to-end verification chain: `apriv verify` is a stub.
-- Baseline trust evaluation and policy enforcement.
+- The end-to-end verification chain: `apriv verify` is a stub and returns 2.
 - State comparison, PASS/DRIFT/UNKNOWN classification, and report generation.
+- Baseline trust evaluation and policy enforcement.
 
-There are no evaluated results yet. The fixtures in `MANIFEST.md` §12 are not yet wired into a harness, and capture success is not a trust claim: a stored baseline records `trust_status: not_evaluated`.
+Absent by design, outside the current scope (do not read these as pending work):
+
+- USN journal based consistency capture; VSS snapshot capture.
+- Signature anchors, key management, external anchoring.
+- Permission-domain (DACL/Owner) comparison; ADS content; hard-link semantics.
+- Databases, multi-agent coordination.
+
+There are no evaluated results yet. The fixtures in `MANIFEST.md` §12 are not yet wired into a harness, and capture success is not a trust claim: a stored baseline records `trust_status: not_evaluated`. Under the default policy, an honest end-to-end result will be `UNKNOWN` until a trusted integrity reference exists; see `docs/PRINCIPLES.md` §2.
 
 ## License
 
