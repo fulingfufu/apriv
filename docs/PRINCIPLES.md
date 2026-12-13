@@ -63,7 +63,7 @@ capture → compare → classify → report
 
 1. **根不可观测 ≠ 空树**：根缺失、非目录、无法枚举、采集期间不稳定，一律是**操作错误**，不产报告、不产 `result`（`MANIFEST` §2.4、§10.3.1）。
 2. **证据不足 ≠ PASS**：`coverage_gaps` 非空时不得 PASS；`UNKNOWN` 必须带**非空原因**，不得出现"空原因的 UNKNOWN"。
-3. **操作失败不得伪装成判定**。单对象读取失败若能用合法 Manifest 条目表达，应保留 `obs`、生成覆盖缺口，首个默认 Policy 闭环给出 `UNKNOWN`。无法形成合法 Manifest 或无法完成 join 的整体操作失败不产报告、不产 verdict。
+3. **操作失败不得伪装成判定**。单对象读取失败若能用合法 Manifest 条目表达，应保留 `obs`，由 join 生成覆盖缺口。已读取的候选证据触发 V 类前置条件时，报告为 `UNKNOWN / NOT_PERFORMED`。基线文件读取、工作区采集或 join 整体失败走操作错误出口。
 4. **不得静默假定相等**。ADS 和硬链接按类别披露为域外。发现不可解析对象或 `obs` 标记时记录覆盖缺口。`MATCH` 仅说明 join 未产生差异记录，仍须披露覆盖缺口。
 5. **不得夸大**：`PASS` 只主张声明范围内的事；"重算 manifest 摘要"≠"验证了原始文件内容"。
 
@@ -75,20 +75,20 @@ capture → compare → classify → report
 | `docs/SPEC.md` / `docs/SPEC.zh-CN.md` | 英文规范及中文译本，定义目标能力与判定语义 | 同步实现状态栏 |
 | `docs/MANIFEST.md` | 域 profile，定义 Manifest、投影、`root_hash`、比较、报告和向量 | 同步实现状态栏与章节引用 |
 | `docs/POLICY.md` | `apriv-policy/0.1` 字段与判定门槛 | 同步实现状态栏 |
-| `docs/PROGRESS.md` | **唯一权威进度**（当前状态、下一步） | **每轮完整覆写** |
-| `docs/SESSION_HANDOFF_2026-12-11.md` | 历史交接（其批次与前置流程属过去） | 仅加历史标注 |
-| `docs/reviews/kimi-stage1-final.md` | 阶段 1 审查原文 | 历史归档 |
-| `docs/reviews/FIRST_FIXTURE_REVIEW.md` | 首个真实诊断闭环的独立审查、实测证据与范围 | 历史归档 |
+| `docs/PROGRESS.md` | **唯一权威进度**（仓库与阶段状态、实现、自测、独立审查、正式验收和下一步） | **每轮完整覆写** |
+| `docs/reviews/FIRST_FIXTURE_REVIEW.md` | 首个真实诊断闭环的独立审查、实测证据与范围 | 保留原结论，以注明日期的后续说明记录变化 |
 | `docs/reviews/CI_IMPLEMENTATION_REPORT.md` | CI 配置、本地验证与 GitHub Actions 证据 | 随可核验记录更新 |
+| `docs/reviews/DOC_REPAIR_*.md` | 文档修复及一致性检查记录 | 按任务留档；提交并验收后移入外部档案 |
+| 项目外部档案 `F:\APRIV-archive`（`stage1\` 下的独立审查原文、历史交接、各轮修复记录） | 历史审查、实验原始证据与决策记录，**不是仓库内容** | 只读引用；需要原文时到档案查，不上移回仓库 |
 | `research/windows/PROGRESS.md` | 并行 Windows 研究线自有进度 | **本项目不得修改** |
-| `F:\APRIV\` 下的统一稿 v1.0/v1.0.1、KIR 报告 | 设计稿与外部审查材料（不在仓库内） | 作为设计参考，不构成当前阻塞清单 |
+| `F:\APRIV\` 根下的统一稿 v1.0.1、其 Kimi 审查、阶段 1 只读核查报告 | 阶段 1 待裁定材料（**不在仓库内**） | 阶段 1 验收后移入外部档案 |
 
 ## 6. 修订纪律
 
 1. **最小改动**：只为"让文档与事实一致"而改，不为形式统一重写整篇。
 2. **不伪造**：不得把未实现写成已实现、把未运行写成已验证、把建议写成决定。
 3. **字节级契约须版本化**：投影/`root_hash` 输入、差异 kind 与原因顺序、空根语义、canonical 编码，改动必须显式版本化并拒绝旧格式，不做"兼容扩展"。
-4. **历史保留**：被取代的流程与结论保留原文并加历史标注，不删除。
+4. **历史留存**：被取代的流程与结论保留原文，移入项目外部档案并登记 sha256（`F:\APRIV-archive\ARCHIVE-MANIFEST.json`）。档案只增不删；产品仓库只保留维护所必需的材料。
 
 ---
 

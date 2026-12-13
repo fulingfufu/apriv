@@ -54,7 +54,7 @@ $ReportPath
 |---|---:|---|
 | `capture` | `0` | Baseline saved and read back. Its trust status is `not_evaluated`. |
 | `capture` or `verify` | `1` | Operational failure. See stderr. No verification report is emitted. |
-| `verify` | `2` | A diagnostic `UNKNOWN` report is available on stdout. |
+| `verify` | `2` | Stdout contains an `UNKNOWN` report. A blocked comparison has `comparison.outcome: NOT_PERFORMED`. |
 | CLI argument parsing | `2` | Invalid command or arguments. Usage and the error appear on stderr. |
 
 Use `& $Python -m apriv capture --help` and `& $Python -m apriv verify --help` for the full option lists. The installed `apriv` command also accepts these arguments.
@@ -134,6 +134,8 @@ APRIV is not a file comparison tool. It is an attempt to specify the structured,
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) — development principles and the current MVP scope (governs when other documents conflict)
 - [Independent fixture review](docs/reviews/FIRST_FIXTURE_REVIEW.md) — evidence and findings for the first real diagnostic fixture
 - [CI implementation report](docs/reviews/CI_IMPLEMENTATION_REPORT.md) — local results and the first GitHub Actions run
+- V Gate findings and repairs. [Implementation and regression records](docs/PROGRESS.md#v-gate-实现与验收) — the independent audit and the review originals are held in the project archive outside this repository
+- Documentation consistency. [Repair record](docs/reviews/DOC_REPAIR_2026-12-14.md) — the independent review original is held in the project archive
 
 The normative documents are English. `SPEC.zh-CN.md` is the only translation; the domain profile and the policy schema are published in English only.
 

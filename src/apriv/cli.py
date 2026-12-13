@@ -66,12 +66,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "verify":
         try:
-            report = verify_workspace(root=args.root, record_path=args.baseline, identity=_default_identity())
+            report = verify_workspace(
+                root=args.root, record_path=args.baseline, identity=_default_identity(),
+                invocation_component="apriv-cli",
+            )
         except (AprivError, OSError, ValueError) as exc:
             print(f"apriv verify: error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(report, sort_keys=True, separators=(",", ":")))
-        # The default-policy verification produces an UNKNOWN diagnostic report.
+        # The implemented verification paths report UNKNOWN, including the V gate.
         return 2
     try:
         result = create_baseline(

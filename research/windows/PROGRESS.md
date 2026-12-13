@@ -1,293 +1,244 @@
-# APRIV Windows 平台安全研究 · 进度记录
+# APRIV Windows 平台安全研究 · 进度与交接记录
 
 - 文件：`research/windows/PROGRESS.md`
 - 研究线：Windows 平台文件采集可信度与安全边界（独立平台安全研究线）
 - 最近更新：2026-12-13
 - 维护方式：每轮 Agent 任务完整覆写本文件；由用户审阅并亲自 commit
+- 本轮性质：**研究收敛与交接**；未执行实验、未创建重解析点、未读取云内容、未修改产品代码/规范、未 commit
 
 ---
 
-## 1. 研究定位
+## 1. 研究定位与纪律
 
 **研究主题**：APRIV Windows 平台文件采集可信度与安全边界。
 
-**研究目标**：验证 Windows 文件系统、采集 API、权限模型及并发读取行为对 APRIV 完整性验证可信度的影响。
+**定位**：独立平台安全研究线；研究结论不自动构成产品规范、功能承诺或实现要求。
 
-**定位**：本研究属于独立平台安全研究线；研究结论**不自动**构成产品规范、功能承诺或实现要求。
+**纪律**：
 
----
-
-## 2. 研究纪律
-
-- 研究线与产品开发主线独立推进。
-- 不得擅自修改 `SPEC`、`MANIFEST`、`POLICY` 或产品代码。
-- 不得把未经验证的推断写成实验事实。
-- 实验必须逐项设计、逐项审批、逐项执行。
-- 未经批准不得进入下一实验。
-- 所有结论必须区分 **VERIFIED / DOCUMENTED / INFERRED / UNKNOWN**。
-- **UNKNOWN 不得自动升级为 PASS**。
-- 原始证据、脚本和敏感材料不得默认进入产品仓库。
-- 每轮 Agent 任务必须完整覆写研究进度文件，由用户审阅并亲自 commit。
+- 不擅自修改 `SPEC`、`MANIFEST`、`POLICY` 或产品代码。
+- 不把未验证推断写成实验事实。
+- 实验逐项设计、逐项审批、逐项执行；未经批准不进入下一实验。
+- 结论区分 **VERIFIED / DOCUMENTED / INFERRED / UNKNOWN**；UNKNOWN 不自动升级为 PASS。
+- 原始证据/脚本不默认进入产品仓库。
+- 每轮完整覆写本文件，由用户审阅并亲自 commit。
 
 ---
 
-## 3. 已完成研究
+## 2. 研究流程回顾（按实际发生顺序）
 
-### W2-01：Windows 实验设计
+| 阶段 | 解决的问题 | 主要成果 | 与他阶段关系 |
+|---|---|---|---|
+| **W2-01 实验设计** | Windows 采集实验如何分组、如何审批、如何回滚 | E1–E5 分组、权限矩阵、证据与风险方案 | 为 E1–E5 提供纪律与边界 |
+| **W2-E1 文件身份** | 路径之外是否有对象身份；替换/重建/多路径如何区分 | Volume Serial + 128-bit FileId 可绑定；路径≠对象；身份≠内容 | 为 E2/E3 提供“对象绑定”基础 |
+| **W2-E2 硬链接与 ADS** | 多路径同一对象、ADS 是否影响内容范围 | 硬链接共享 FileId；默认流哈希不含 ADS；ADS 范围需显式声明 | 为 E3 的“多路径/内容范围”提供对照 |
+| **W2-E3 批准前研究** | 重解析点是否可识别、是否会被跟随、云对象视图是否一致 | 链接/目标 FileId 分离；Junction `o`+gap；Symlink `l`+`lt`；OneDrive 视图分歧；RECALL 风险 | 形成 E3 研究结论与 UNKNOWN 清单 |
+| **W2-E3 独立审查** | 报告/工具/证据/产品行为是否一致；R1–R8 是否可采纳 | 2 MAJOR / 4 MODERATE；R 裁决；审批条件 | 驱动报告 v2 勘误 |
+| **W2-E3 报告 v2 勘误** | 修正事实错误、过度概括、证据引用、规范对应 | F1–F7 已处理；R2 三入口边界；MATCH≠PASS | 形成可信的研究基线 |
+| **W2-E3-A 方案准备** | 哪些本地重解析点行为仍 UNKNOWN；如何安全验证 | A1–A6 场景、M1/M2/M3 分层、权限/清理/批准清单 | 形成待审批的 E3-A 方案（v3 §9.2） |
 
-- 状态：**COMPLETE / REVIEWED**
-- 实验分组：
-  - **E1**：文件身份
-  - **E2**：硬链接与 ADS
-  - **E3**：重解析点
-  - **E4**：并发读取
-  - **E5**：权限与可见性
-- 执行纪律：实验按 **E1 → E2 → E3 → E4 → E5 串行推进，不并行执行**。
-
-### W2-E1：文件身份
-
-- 状态：**COMPLETE / REVIEWED**
-- 核心发现（在已测试的 Windows 11 / NTFS 卷范围内，VERIFIED）：
-  - Windows 可通过 Volume Serial Number + 128-bit File ID 识别采集期间的文件对象。
-  - 同一路径在不同时间可能指向不同对象。
-  - 不同路径可能指向同一文件对象。
-  - 内容哈希相同不代表文件对象相同。
-  - File ID 不能被描述为永久、跨时间不变的身份。
-  - 读取内容时应尽可能通过同一个文件句柄获取对象身份并读取内容，避免路径替换竞态。
-- 限制：
-  - 实验中 File ID 高 64 位均为 0，仅代表当前测试卷，不能外推。
-  - 前后 File ID 一致不能证明读取期间没有原位修改。
-
-### W2-E2：硬链接与 ADS
-
-- 状态：**COMPLETE / REVIEWED**
-- 核心发现（在已测试的 Windows 11 / NTFS 卷范围内，VERIFIED）：
-  - 多个硬链接路径可以指向同一个文件对象。
-  - Link Count 是动态对象元数据，不是永久身份，也不提供无竞态保证。
-  - 删除单个硬链接不会使其他链接失效。
-  - NTFS 文件可以包含默认数据流和多个命名 ADS。
-  - 默认数据流哈希不包含命名 ADS 内容。
-  - 完整数据流集合与默认数据流摘要是不同的完整性范围。
-- 限制：
-  - ADS 权限拒绝场景尚未测试。
-  - 跨卷硬链接不属于本实验覆盖范围。
-  - 命名流大小必须使用对应数据流的实际大小，不能混用文件级 EndOfFile。
-  - 实验结论不自动决定 APRIV 是否必须纳入 ADS。
-
-### W2-E3：重解析点（**批准前研究 COMPLETE；正式实验未批准**）
-
-- 状态：**PRE-APPROVAL RESEARCH COMPLETE / FORMAL EXPERIMENT NOT APPROVED**
-- 本轮性质：未创建任何 Symlink / Junction / Mount Point；未提权、未改系统配置；只读观测 + 产品代码静态分析 + 代码级差分测试。
-- 环境：宿主 Windows 11 家庭版 10.0.26200（NTFS）；账户 `符零`（Administrators deny-only、Medium IL、无 `SeCreateSymbolicLinkPrivilege`、Developer Mode 未启用）。与 E1/E2 的 VirtualBox Guest `10.0.26300` 属不同环境。
-- 核心发现（限定本机 NTFS，VERIFIED）：
-  - 重解析点是独立文件对象，**链接 FileId ≠ 目标 FileId**；父目录枚举报告的 FileId 等于**链接句柄**的 FileId（Junction、Symlink 均成立）。
-  - 产品用 `OPEN_REPARSE_POINT` 打开链接并绑定枚举 FileId；工作区根/祖先为重解析点时拒绝捕获（根 Junction 报 `tag=0xA0000003`；部分 Junction 祖先以 `winerror=5` 失败但仍 fail closed）。
-  - 工作区内 Junction 记为 `{"p","t":"o"}`，**不记录目标**，不下降，产生 `unsupported` coverage gap；Junction 指向工作区外时目标内容未进入 manifest（实证无逃逸）。
-  - 工作区内 Symlink 记为 `{"p","t":"l","lt":...}`，**不产生 coverage gap**，不验证目标；`lt` 解码与 `os.readlink` 一致（绝对链接）。
-  - 产品端到端：对照工作区正常；含 2 Junction 的工作区 2 gaps；含 4 Symlink 的 Office 目录 0 gaps；含 86 个 `IO_REPARSE_TAG_APPEXECLINK` 的 WindowsApps 86 gaps；verify 结果分别为 MATCH/UNKNOWN、MATCH+gap、MATCH+0 gap。
-- 关键异常（VERIFIED 现象，根因 UNKNOWN）：
-  - OneDrive 云文件夹根：目录枚举报 `0x400`+tag `0x9000701A`，打开句柄报 `0x31`/tag 0/`FSCTL 4390`；产品因此报 `reparse attribute changed ... between enumeration and open` 并中止捕获。访问掩码、共享模式、尾斜杠/verbatim、`OpenFileById` 均无法改变该结论；`fsutil reparsepoint query` 反而能读到云 tag 与 0x6C reparse data。
-  - OneDrive 占位符文件 `OneDrive 入门.pdf` 属性为 `0x400020`（`RECALL_ON_DATA_ACCESS`，**非**重解析点），产品会当普通文件读取内容；可能触发按需下载（未实际读取，INFERRED）。
-- 关键语义缺口（INFERRED，manifest/compare 结构已 VERIFIED）：
-  - Junction 目标变更、未知 tag 变更：manifest 与 root_hash 不变；仅保留 `o` 的 coverage gap，验证不产生 discrepancy。
-  - Symlink 目标被替换/删除、目标内容变化：manifest 不变，compare 返回 MATCH 且**无 coverage gap**（`_difference` 仅比较 `lt` 字符串）。
-- 限制/UNKNOWN：
-  - 相对 Symlink、悬空链接、循环链接、目录 Symlink 的实际行为与错误码未验证（禁止创建链接）。
-  - 云占位符内容读取是否触发下载、`fsutil` 与 Win32 分歧根因未验证。
-  - 并发“目录替换为 Junction”的 TOCTOU 未做实验。
-  - 宿主与 Guest 环境不同，结论不可直接外推。
-- 证据：报告 `APRIV_WINDOWS_W2_E3_REPORT.md` 与工具/证据位于外部 DSH 工作区（不进入本仓库；本文件不固化路径）。
+**阶段关系**：E1 的身份结论是 E2/E3 的绑定基础；E3 研究暴露语义缺口，独立审查纠正报告，v2 勘误固化结论，E3-A 方案只针对仍未验证的本地行为。E3-A 不重复 E1/E2/E3 已完成的研究。
 
 ---
 
-## 4. 当前实验状态
+## 3. 当前真实状态
 
-| 实验 | 状态 |
+| 项 | 状态 |
 |---|---|
 | W2-01 设计 | **COMPLETE / REVIEWED** |
 | W2-E1 文件身份 | **COMPLETE / REVIEWED** |
 | W2-E2 硬链接与 ADS | **COMPLETE / REVIEWED** |
-| W2-E3 重解析点 | **PRE-APPROVAL RESEARCH COMPLETE / FORMAL EXPERIMENT NOT APPROVED** |
+| W2-E3 批准前研究 | **PRE-APPROVAL RESEARCH COMPLETE** |
+| W2-E3 独立审查 | **COMPLETE**（见独立审查报告） |
+| W2-E3 报告 v2 勘误 | **COMPLETE**（F1–F7） |
+| W2-E3 报告 v3 | **COMPLETE**（v2 + §9.2 E3-A 方案） |
+| W2-E3-A 正式实验 | **PLAN PREPARED / NOT APPROVED / NOT EXECUTED** |
+| W2-E3-B 云召回 | **NOT STARTED / NOT APPROVED** |
 | W2-E4 并发读取 | **NOT STARTED** |
 | W2-E5 权限与可见性 | **NOT STARTED** |
 
-尚未执行的实验不得被描述为已验证。E3 正式实验（创建链接、Junction、循环/悬空链接等）**未执行**。
+**授权状态**：当前**没有任何正式实验授权**；E3-A 方案准备完成不等于获批；E3-B/E4/E5 未开始。
+
+**实验目录**：`C:\APRIV\lab\w2\e3` **不存在**（`C:\APRIV` 也不存在）；E3-A 执行前需用户批准创建。
+
+**报告与进度一致性**：
+
+- 主报告版本为 **v3**（含 v1 研究、v2 勘误、v3 E3-A 方案；见报告 §11 修订记录）。
+- 本进度文件与主报告一致：E3-A **PLAN PREPARED / NOT APPROVED**；E3-B/E4/E5 未开始；无正式实验授权。
+- 独立审查报告单独存在，不在主报告中重复全文；主报告只引用其结论与位置。
 
 ---
 
-## 5. 对 APRIV 产品主线的影响
+## 4. 已有成果与关键结论（证据等级）
 
-当前结论（截至本文件）：
+> 详细证据见主报告与独立审查报告；本表只保留结论与等级，供下一轮快速判断。
 
-- E1、E2、E3 研究暂时只作为平台研究依据。
-- 当前**不要求**修改 v0.1.0 的 `SPEC`、`MANIFEST`、`POLICY` 或代码。
-- **不要求**产品主线暂停或等待 Windows 研究。
-- **不将**研究成果自动转化为新功能。
-
-E3 研究暴露出的候选设计问题（供后续设计审查，不是当前实现要求）：
-
-- 以“已打开对象”而非枚举属性作为重解析点分类权威；枚举/句柄视图分歧应作为 coverage issue 而非整次捕获失败。
-- Manifest 为所有 tag 记录 tag 与目标（Junction 目标当前完全未记录），使目标/tag 变更可检测。
-- Symlink 目标未验证却无 coverage gap，需显式声明“link target not resolved”。
-- `RECALL_ON_DATA_ACCESS` / `RECALL_ON_OPEN` 文件默认不读内容，避免触发云下载。
-
-未来可能影响的设计领域：
-
-- Windows 文件身份采集。
-- 硬链接和多路径语义。
-- ADS 内容覆盖范围。
-- 重解析点处理策略（**本轮新增具体候选**）。
-- 并发读取一致性。
-- 权限不足与 UNKNOWN 判定。
-- 云端占位符/远程数据读取边界（**本轮新增**）。
+| # | 结论 | 等级 | 边界 |
+|---|---|---|---|
+| 1 | Volume Serial + 128-bit FileId 可在采集期绑定文件对象；同路径可指向不同对象，不同路径可指向同一对象 | VERIFIED（E1，本机 Guest 卷） | FileId 不是跨时间永久身份；高 64 位为 0 仅代表已测卷，不能外推 |
+| 2 | 硬链接共享同一 FileId；删除单链接不删对象；默认流哈希不含命名 ADS | VERIFIED（E2，本机 NTFS） | ADS 权限拒绝、跨卷未测 |
+| 3 | 重解析点是独立对象：链接 FileId ≠ 目标 FileId；父目录枚举 FileId = 链接句柄 FileId | VERIFIED（本机 6 个 Junction/Symlink 样本） | 不泛化为全平台；未测全部 tag 类型 |
+| 4 | 产品行为：Junction `o`+coverage gap、不记录目标、不下降；Symlink `l`+`lt`、不产生 gap、不验证目标；APPEXECLINK `o`+gap | VERIFIED（T4/T5/T7） | 该 `l`/`o` 行为符合 v0.1.0 `MANIFEST.md`（DOCUMENTED），不是实现偏离规范 |
+| 5 | OneDrive 云文件夹：作为**扫描子项**时产品中止；作为**根/祖先**时 `open_root_context` 接受 | VERIFIED（`repro_cloud_folder.txt`、`cloud_root.txt`） | 根/祖先无 index 视图；远程语义/召回 UNKNOWN |
+| 6 | `RECALL_ON_DATA_ACCESS`/`RECALL_ON_OPEN` 的属性含义有官方文档；产品未处理这些位 | DOCUMENTED + VERIFIED（属性） | 实际召回是否触发、`OPEN_NO_RECALL` 保护效果 = UNKNOWN |
+| 7 | `compare MATCH` 不等于最终 verdict `PASS`；当前 `classify.py` 无 PASS 路径 | VERIFIED（HEAD 3723032 代码 + verify 输出） | 并发工作树改动未审阅；若合并需重新核对 |
+| 8 | 当前 MANIFEST 规定 `lt` “unmodified, not resolved”、`o` 必产生 gap；R3/R4 是规范变更提案 | DOCUMENTED（`MANIFEST.md`） | 不是当前实现热修；需版本化 |
+| 9 | R2 必须按入口分级：根/祖先无 index 视图；子项才有“枚举+句柄+FileId”三者 | VERIFIED（代码）/ INFERRED（安全边界） | 根/祖先云对象的 index tag 检测与安全结论 UNKNOWN |
+| 10 | E3-A 六个场景（相对/悬空/循环/目录 Symlink、Junction 重定向、目标替换/删除）仍未执行 | UNKNOWN | 需批准、权限与 lab；不得用推断替代 |
 
 ---
 
-## 6. 研究线与主线的汇合节点
+## 5. E3-A 方案摘要（PLAN PREPARED / NOT APPROVED）
 
-### 节点 A：当前 v0.1.0 开发期间
+**目标**：本地 NTFS、专用 lab 内，验证相对文件 Symlink、悬空 Symlink、循环/深度、目录 Symlink、Junction 重定向、Symlink 目标替换/删除。
 
-研究线独立推进，不干扰主线。
+**测量分层**（不得混用）：
 
-### 节点 B：v0.1.0 六阶段验收后
+- **M1 链接元数据**：`OPEN_REPARSE_POINT` + attrs/tag/FileId/FSCTL（Substitute/Print/Flags）/final path；不跟随、不读内容。
+- **M2 目标元数据**：正常打开目标，取 FileId/attrs/size；不读内容。
+- **M3 目标内容**：直接读 lab 内目标并哈希（需批准）；不得通过链接读。
+- **P 产品观测**：capture/verify 的 manifest/record/verdict。
 
-对照研究成果与现有产品规范，检查是否存在核心语义冲突。
+**场景**：A1 相对文件 Symlink；A2 悬空 Symlink；A3 循环/深度（自环、双环、64 文件链、64 目录链）；A4 目录 Symlink；A5 Junction 重定向；A6 目标替换/删除（scope 内/外）。
 
-仅对影响产品正确性的问题提出修改评估，不因平台能力差异随意扩大 MVP 范围。
+**环境/权限前置**：
 
-### 节点 C：Windows Adapter 设计阶段
+- 账户 `符零`：Administrators deny-only、Medium IL；**无** `SeCreateSymbolicLinkPrivilege`；Developer Mode 未启用。
+- 文件/目录 Symlink：需用户二选一——**提升令牌** 或 **Developer Mode**（含回滚）；否则相关场景 UNKNOWN。
+- Junction：预计普通权限即可（未实测）；失败记 UNKNOWN，不提权绕过。
+- `C:\APRIV\lab\w2\e3` 不存在，创建需批准。
+- 产品版本：E3-A 必须固定 HEAD `3723032` 或使用用户审阅过的版本；未审阅并发改动不得混用。
 
-正式将通过审查的研究成果转化为 Windows Adapter 的设计依据和验收要求。
+**用户必须批准**（逐项，见报告 §9.2.9）：E3-A 执行；symlink 权限路径；Junction 创建/重定向；lab 内目标改写/删除；直接读目标内容；运行产品 capture/verify；创建 lab；结束清理；不使用用户数据/云目录/VM 快照；agent 不 commit。
 
-**例外**：如果后续实验发现现有产品设计会导致错误 PASS，应立即提交主线评估，不必等待上述节点。
+**清理/回滚**：先删链接（`FSCTL_DELETE_REPARSE_POINT`/删除链接对象，不删目标）→ 删目标 → 删场景目录；验证 lab 内无重解析点、无 lab 外写入；删除 lab；若启用 DevMode 删除对应值；若用提升进程结束进程。
 
----
-
-## 7. 下一步
-
-1. **E3 正式实验审批**（仍未批准）。若批准，优先验证：相对/悬空/循环链接、目录 Symlink、Junction 重定向后的 verify 行为、Symlink 目标替换后的 verify 行为。
-2. **云占位符读取副作用**（需隔离环境）与 `fsutil`/Win32 分歧根因（可用 ETW/Process Monitor）。
-3. E4、E5 未开始，不得提前进入。
-
-注意：
-
-- E3 正式实验需**单独审批**；本轮只读研究不构成批准。
-- 创建 Symlink 需要提升令牌或 Developer Mode（本机两者当前均不具备/未启用）。
-- 不得把本轮推断（目标替换不可见、云下载触发）写成实验事实。
+**E3-A/E3-B 边界**：E3-A 不验证云端/远程语义、`RECALL_*`、`OPEN_NO_RECALL` 保护效果；E3-B 独立另案（隔离 VM/测试账户，不得用用户 OneDrive）。
 
 ---
 
-## 8. 证据与文件管理
+## 6. Git 与工作区（只读记录，未处理并发改动）
 
-- 本文件只记录经过审查的研究摘要与证据索引。
-- 以下材料**不进入产品仓库**：原始实验截图、原始 JSON 结果、实验脚本、敏感 TPM 信息、临时传输文件、未经审查的完整实验室材料。
-- 原始报告与证据目前位于外部 DSH 工作区，按需保留在原位置；本文件不固化外部路径，避免过期引用。
-- 外部归档报告（仅索引，不入库；文件名已确认，路径不固化）：
-  - `APRIV_WINDOWS_W2_EXPERIMENT_DESIGN.md`
-  - `APRIV_WINDOWS_W2_E1_REPORT.md`
-  - `APRIV_WINDOWS_W2_E2_REPORT.md`
-  - `APRIV_WINDOWS_W2_E3_REPORT.md`（本轮新增：重解析点批准前研究报告）
-  - `APRIV_WINDOWS_W1B_EXECUTION.md`
-  - `APRIV_WINDOWS_W1B_SUPPLEMENT.md`
-- 如后续需要固化证据哈希，应在独立审阅后写入专门证据索引，不得在本文件散落原始数据。
+| 项 | 当前事实 |
+|---|---|
+| 分支 | `main` |
+| HEAD | `3723032`（`fix文档`，2026-12-13 21:26，作者 `fulingfufu`） |
+| 近期提交 | `eb84875`（`kimi审查`）、`f713bd6`（`ci`）、`3723032`（`fix文档`）；`bda5565` 为祖先 |
+| reflog | 仅 commit；无 reset/checkout/分支切换 |
+| 本会话修改 | 仅 `research/windows/PROGRESS.md`（本文件）；外部工作区的报告/审查报告/证据不在仓库 |
+| 并发未提交修改（非本会话、未审阅、未处理） | `README.md`、`README.zh-CN.md`、`docs/PRINCIPLES.md`、`docs/PROGRESS.md`、`src/apriv/{baseline,classify,cli,compare,manifest,report,verify}.py`、`tests/test_verify.py` |
+| 并发未跟踪文件（非本会话） | `docs/reviews/KIMI_INDEPENDENT_AUDIT_2026-12-13.md`、`docs/reviews/V_GATE_UNKNOWN_REPORT_FIX.md` |
+| Commit | **未 commit**；最终审阅与提交权属于用户 |
+
+**2026-12-14 整理注记（由产品仓库瘦身轮追加，非本文件原会话）**：上表第 130 行所列两个 `docs/reviews/` 文件已于当日移入项目外部档案 `stage1\reviews\`（`KIMI_INDEPENDENT_AUDIT_2026-12-13.md`、`V_GATE_UNKNOWN_REPORT_FIX.md`）。上表各行按当日事实原样保留，未改写。
+
+**注意**：
+
+- `docs/PROGRESS.md` 的修改来自其他会话/任务；本会话**未修改**它。
+- 并发产品源码/测试改动**未纳入**本轮研究结论；若它们落地并改变 compare/classify 语义，主报告中基于 HEAD `3723032` 的结论需重新核对。
+- 不得删除、改写、暂存或清理上述并发改动。
 
 ---
 
-## 9. 变更记录
+## 7. 后续推进参考流程（不是强制清单）
+
+1. 用户审阅主报告 v3 与独立审查报告，确认是否接受现有结论与 R1–R8 裁决。
+2. 用户决定是否批准 **E3-A**，并逐项决定 symlink 权限路径（提升/DevMode/拒绝）、Junction、目标改写、直接读目标、产品 capture、lab 创建与清理。
+3. 若批准：按报告 §9.2 执行 E3-A，逐场景采集 M1/M2/M3/P，独立清理；任何 lab 外改动/误删目标/挂起立即停止。
+4. E3-A 结果审查；必要时修订报告；明确哪些结论从 UNKNOWN 升级，哪些仍 UNKNOWN。
+5. 根据证据价值**独立决定** E3-B（云召回）是否开展、需要什么隔离环境与证据；不做则明确记录。
+6. 根据实际研究价值**独立决定** E4、E5 是否继续；它们是可选方向，不是必须完成的清单。
+7. 将经审查的结论与产品设计/规范/实现决策衔接：通过设计审查决定是否提出 SPEC/MANIFEST/POLICY 变更；研究结论不自动生效。
+
+> 以上顺序可调整、合并或终止；是否继续研究由证据价值和实际问题决定，不由本文件锁定。
+
+---
+
+## 8. 下一轮交接信息
+
+### 8.1 首先阅读
+
+1. 本文件（`research/windows/PROGRESS.md`）：状态、流程、UNKNOWN、审批项。
+2. `APRIV_WINDOWS_W2_E3_REPORT.md`：§0 结论、§5.4 R2 三入口、§9.2 E3-A 方案。
+3. `APRIV_WINDOWS_W2_E3_INDEPENDENT_REVIEW.md`：§0 摘要、§4 R1–R8、§5 问题清单、§6 缺失证据。
+4. 需要身份/硬链接背景时再读 `APRIV_WINDOWS_W2_E1_REPORT.md`、`APRIV_WINDOWS_W2_E2_REPORT.md`。
+5. 需要做产品决策时再读 `docs/MANIFEST.md` 与 `src/apriv/`（注意并发改动）。
+
+### 8.2 当前状态一句话
+
+**E1/E2 已完成并审阅；E3 研究、独立审查、报告 v2/v3 已完成；E3-A 方案已准备但未批准、未执行；E3-B/E4/E5 未开始；无正式实验授权；HEAD `3723032`；工作区有非本会话并发修改，未处理。**
+
+### 8.3 已经经过独立审查的结论
+
+- 链接/目标 FileId 分离（6 样本）、Junction `o`+gap、Symlink `l`+`lt`、APPEXECLINK `o`+gap：审查复核通过。
+- OneDrive 根/祖先被接受、子项中止：审查修正并通过。
+- 访问矩阵、T1 计数、证据溯源、MANIFEST 规范对应：审查指出并已在 v2 修正。
+- R1–R8：审查已给裁决；R2 原案被拒绝，改为三入口分级。
+
+### 8.4 仍为 UNKNOWN / 待解决
+
+- 相对/悬空/循环链接、目录 Symlink、Junction 重定向、Symlink 目标替换/删除的实际行为（E3-A 未执行）。
+- 根/祖先云文件夹的 index tag 检测；三种入口的 `RECALL_*` 实际行为；`OPEN_NO_RECALL` 保护效果。
+- `fsutil` 与 Win32 视图分歧根因；`Application Data` LIST 错误 5 根因。
+- 并发 `manifest.py`/`compare.py`/`classify.py` 等改动落地后的实际语义（未审阅）。
+- E3-B 云召回；E4 并发一致性；E5 权限可见性。
+
+### 8.5 值得继续研究的问题（按价值判断，不是清单）
+
+- E3-A 的六类链接行为：直接影响“不跟随/身份/对比”是否在实际场景成立。
+- 根/祖先云对象的检测与远程数据边界：影响 R2/ R5 是否可安全落地。
+- 云召回（E3-B）是否值得开展：取决于是否能隔离环境、是否有真实产品风险。
+- 并发一致性（E4）：若产品要在采集期给出更强保证，价值高；否则可暂缓。
+
+### 8.6 需要用户审批的操作
+
+- 创建 Symlink/Junction/Mount Point；启用 Developer Mode 或提升令牌。
+- 创建 `C:\APRIV\lab\w2\e3`；在 lab 内改写/删除目标；直接读目标内容。
+- 运行产品 capture/verify 于 lab；E3-A 清理。
+- E3-B 隔离环境与云操作。
+- 任何 commit（仅用户）。
+
+### 8.7 避免重复工作
+
+- 不重跑 E1/E2/E3 已完成的只读探针/捕获，除非要验证并发产品改动或新环境。
+- 复用现有证据与哈希（主报告 §8、独立审查 §10.2）；不要复制整份报告。
+- E3-A 只做未验证的六类场景；不要重复 Junction/Symlink 基础身份（已由 E3 研究覆盖）。
+- 若要研究产品语义，先固定 HEAD/审阅版本，避免与并发工作树混淆。
+
+### 8.8 研究成果如何转为技术决策
+
+- 先在设计审查中把研究结论转成候选变更（R1–R8 仅为候选）。
+- MANIFEST/SPEC/POLICY 变更需版本化与独立评审；R3/R4 尤其如此。
+- 不因研究结论自动修改产品代码；不把 UNKNOWN 写成实现要求。
+- 任何“错误 PASS”风险优先提交主线评估；当前实现无 PASS 路径，但仍需防止未来策略/消费方误读 MATCH。
+
+---
+
+## 9. 文件与证据索引
+
+- 主报告：`APRIV_WINDOWS_W2_E3_REPORT.md`（v3，681 行；SHA-256 前 16 位 `C37901D4CD67267B`）
+- 独立审查：`APRIV_WINDOWS_W2_E3_INDEPENDENT_REVIEW.md`（415 行；`DF521F80F9699A9D`）
+- 本文件：`research/windows/PROGRESS.md`
+- E1/E2/W1-B 报告：文件名见 §2/§8.1；路径不固化，按外部工作区定位。
+- 证据与工具：外部 `apriv-windows-lab\w2e3\`（含 `review_evidence/`）；不入库，不复制到本文件。
+
+**引用纪律**：不编造路径/哈希/结果；引用前先核实；无法确认标 UNKNOWN。
+
+---
+
+## 10. 变更记录
 
 | 日期 | 变更 |
 |---|---|
-| 2026-12-13 | 建立本文件：记录 W2-01、W2-E1、W2-E2 的研究位置、结论、限制、状态与汇合节点；E3–E5 标记为未开始。 |
-| 2026-12-13 | 新增 §10「下一轮会话交接」；未改变任何既有研究结论与状态。 |
-| 2026-12-13 | 按用户审阅意见修正外部报告文件名与 E3 设计报告目标文件名。 |
-| 2026-12-13 | 新增 W2-E3「批准前研究」：记录重解析点只读研究、产品端到端捕获/校验结果、云文件夹与占位符异常、语义缺口与 UNKNOWN；状态改为 PRE-APPROVAL RESEARCH COMPLETE / FORMAL EXPERIMENT NOT APPROVED；E3 正式实验仍未批准。 |
+| 2026-12-13 | 建立本文件（W2-01/E1/E2 索引；E3–E5 未开始）。 |
+| 2026-12-13 | 新增交接章节；未改变既有结论。 |
+| 2026-12-13 | 按审阅意见修正外部报告文件名。 |
+| 2026-12-13 | 新增 W2-E3 批准前研究（只读；E3 未批准）。 |
+| 2026-12-13 | 新增 W2-E3 独立审查（2 MAJOR/4 MODERATE；R1–R8 裁决）。 |
+| 2026-12-13 | 新增 W2-E3 报告勘误 v2（F1–F7）。 |
+| 2026-12-13 | 新增 W2-E3-A 方案准备（§9.2、A1–A6、M1/M2/M3、权限/清理/批准清单）；PLAN PREPARED / NOT APPROVED。 |
+| 2026-12-13 | 研究收敛与交接：统一报告 v3 与进度状态；补充研究流程回顾、关键结论等级、当前状态、后续参考流程、下一轮交接信息；修正“报告 v2 COMPLETE”状态漂移；记录当前 Git 与并发改动；未执行实验、未 commit。 |
 
 ---
 
-## 10. 下一轮会话交接
-
-> 本章节供一个**全新会话**仅凭本文件即可接手。除本文件外，无需依赖上一会话的隐式上下文。
-
-### 10.1 当前研究位置
-
-- 研究线：**APRIV Windows 平台安全研究**。
-- 当前阶段：**W2**。
-- 状态：
-  - W2-01：**COMPLETE / REVIEWED**
-  - W2-E1：**COMPLETE / REVIEWED**
-  - W2-E2：**COMPLETE / REVIEWED**
-  - W2-E3：**PRE-APPROVAL RESEARCH COMPLETE / FORMAL EXPERIMENT NOT APPROVED**
-  - W2-E4：**NOT STARTED**
-  - W2-E5：**NOT STARTED**
-
-### 10.2 下一轮唯一任务
-
-**W2-E3 正式实验的审批与（若批准）执行。**
-
-- 正式实验报告/设计目标文件名：`APRIV_WINDOWS_W2_E3_EXPERIMENT_DESIGN.md`（若仍需设计）或按用户当轮指定。
-- 保存位置：外部 DSH 工作区；**不进入 APRIV 产品仓库**。
-- 明确说明：
-  - 本轮只读研究**不是** E3 正式实验，不构成批准。
-  - 执行前需用户明确批准，并确认是否允许创建 Symlink/Junction、是否提升令牌、是否启用 Developer Mode。
-
-### 10.3 参考资料
-
-**已确认存在：**
-
-- `research/windows/PROGRESS.md`：当前研究进度与交接基准（仓库内）。
-- 外部 DSH 工作区中的以下报告（文件名已确认，路径不固化在本文件）：
-  - `APRIV_WINDOWS_W2_EXPERIMENT_DESIGN.md`：E1–E5 总体设计、实验纪律与原始设计约束。
-  - `APRIV_WINDOWS_W2_E1_REPORT.md`：W2-E1 执行报告及审查结论。
-  - `APRIV_WINDOWS_W2_E2_REPORT.md`：W2-E2 执行报告及审查结论。
-  - `APRIV_WINDOWS_W2_E3_REPORT.md`：W2-E3 批准前研究报告（只读证据、产品行为、语义缺口）。
-  - `APRIV_WINDOWS_W1B_EXECUTION.md`：W1-B 主报告（Windows Guest 环境、账户及安全配置背景）。
-  - `APRIV_WINDOWS_W1B_SUPPLEMENT.md`：W1-B 补充报告。
-
-**引用纪律：**
-
-- 不得编造外部文件路径、证据哈希或报告内容。
-- 引用外部资料前先核实其存在与内容；无法确认时明确标记为 UNKNOWN。
-
-### 10.4 E3 设计/实验范围
-
-至少研究：
-
-- Symlink（文件/目录符号链接）。
-- Junction（目录联接）与 Volume Mount Point。
-- Reparse Tag 的识别与区分。
-- 链接本身与目标对象的区别（FileId 绑定）。
-- 目标解析行为（SubstituteName/PrintName/Flags）。
-- 悬空链接、循环链接、深度限制。
-- 不跟随链接的 API 行为。
-- 枚举视图与打开句柄视图分歧（云文件夹）。
-- 云占位符（`RECALL_ON_*`）内容读取边界。
-
-重点回答：
-
-**APRIV 如何可靠地区分重解析点本身与其指向的目标，并验证采集过程是否遵守不跟随链接的策略？**
-
-不得预先把任何尚未验证的 API 行为写成实验结论。
-
-### 10.5 明确禁止事项（除非用户另行批准）
-
-- 不创建 Symlink 或 Junction（正式实验需单独批准）。
-- 不修改 Developer Mode。
-- 不修改 ACL。
-- 不修改 UAC、TPM、BitLocker、Secure Boot。
-- 不部署 Windows Service。
-- 不创建新账户。
-- 不操作 VM 快照。
-- 不修改 VM 配置、磁盘和网络。
-- 不修改 APRIV 产品代码或规范。
-- 不进入 E4 或 E5。
-
-### 10.6 下一轮结束条件
-
-- 完整覆写 `research/windows/PROGRESS.md`。
-- 更新交接章节，记录 E3 正式实验的实际状态（仍为未批准，除非用户批准）。
-- 提供 Git diff 和变更范围核对。
-- 停止工作，等待用户审阅。
-
----
-
-`W2 RESEARCH PROGRESS RECORD — WAITING FOR USER REVIEW AND COMMIT`
+`W2 RESEARCH HANDOFF — E3-A PLAN PREPARED / NOT APPROVED — NO FORMAL EXPERIMENT AUTHORIZATION — WAITING FOR USER REVIEW AND COMMIT`

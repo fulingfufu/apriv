@@ -54,7 +54,7 @@ $ReportPath
 |---|---:|---|
 | `capture` | `0` | 基线保存并读回成功，信任状态为 `not_evaluated`。 |
 | `capture` 或 `verify` | `1` | 整体操作失败。错误写入 stderr，无验证报告。 |
-| `verify` | `2` | stdout 已输出诊断性 `UNKNOWN` 报告。 |
+| `verify` | `2` | stdout 已输出 `UNKNOWN` 报告。比较前置条件失败时，`comparison.outcome` 为 `NOT_PERFORMED`。 |
 | CLI 参数解析 | `2` | 命令或参数无效，用法和错误写入 stderr。 |
 
 完整参数可通过 `& $Python -m apriv capture --help` 和 `& $Python -m apriv verify --help` 查看。安装后的 `apriv` 命令也接受同样的参数。
@@ -134,6 +134,8 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) —— 开发原则与当前 MVP 范围（与其他文档冲突时以它为准）
 - [首个 fixture 独立审查](docs/reviews/FIRST_FIXTURE_REVIEW.md) —— 首个真实诊断闭环的证据与结论
 - [CI 实施报告](docs/reviews/CI_IMPLEMENTATION_REPORT.md) —— 本地验证与首轮 GitHub Actions 运行
+- V Gate 审查发现与修复。 [实现与回归记录](docs/PROGRESS.md#v-gate-实现与验收)；独立审计与审查原文存于项目外部档案，不在仓库内
+- 文档一致性。 [修复记录](docs/reviews/DOC_REPAIR_2026-12-14.md)；独立审查原文存于项目外部档案
 
 规范文档以英文为准。只有规格提供了中文译本；域规定与策略 Schema 仅以英文发布。
 

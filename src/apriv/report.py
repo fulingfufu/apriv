@@ -6,76 +6,128 @@ import uuid
 from typing import Any
 
 from . import __version__
+from .baseline import BaselineCandidate
 from .canonical import canonical_bytes, sha256_prefixed
 from .classify import Classification
-from .compare import Comparison
+from .compare import Comparison, ManifestCheck
 from .fs_adapter import utc_timestamp
-from .manifest import manifest_digest, scope_hash
 from .models import CaptureResult
 
 
-def _manifest_reference(manifest: dict[str, Any]) -> dict[str, str]:
-    digest = manifest_digest(manifest)
+def _manifest_reference(manifest: ManifestCheck | None) -> dict[str, str | None]:
+    digest = manifest.digest if manifest is not None else None
     return {
         "manifest_id": digest,
         "manifest_digest": digest,
-        "root_hash": manifest["root_hash"],
-        "scope_hash": scope_hash(manifest["scope"]),
+        "root_hash": manifest.declared_root_hash if manifest is not None else None,
+        "scope_hash": manifest.scope_digest if manifest is not None else None,
     }
 
 
 def build_report(
     *,
-    started_at: str,
-    record: dict[str, Any],
-    baseline: dict[str, Any],
-    observation: CaptureResult,
-    comparison: Comparison,
+    capture: dict[str, Any],
+    saved: BaselineCandidate,
+    baseline: ManifestCheck,
+    baseline_validated: bool,
+    record_error: str | None,
+    observation: CaptureResult | None,
+    observed: ManifestCheck | None,
+    comparison: Comparison | None,
     classification: Classification,
     policy: dict[str, Any],
+    invocation_component: str | None = None,
 ) -> dict[str, Any]:
-    observed = observation.manifest
-    scope = observed["scope"]
-    capture = observed["capture"]
+    record = saved.record
+    integrity_arrangement = record["integrity_arrangement"] if baseline_validated else None
+    if observed is not None and observed.scope_digest is not None:
+        scope = observed.document["scope"]
+        scope_note = None
+    elif baseline.scope_digest is not None:
+        scope = baseline.document["scope"]
+        scope_note = "The report uses the baseline scope because no valid observed scope is available."
+    else:
+        scope = {}
+        scope_note = "No valid scope is available for this report."
+    coverage_note = "No observed manifest was produced. Comparison coverage is unavailable."
+    observed_evidence = None
+    if observation is not None:
+        coverage_note = f"The observation counted {observation.ignored_path_count} ignored paths."
+        observed_evidence = {
+            "status": "observed",
+            "manifest": observation.manifest,
+            "collection_issues": [issue.as_dict() for issue in observation.issues],
+        }
+    if saved.record_error is None:
+        coverage_note += f" The saved record lists {record['ignored_path_count']} ignored paths."
+    if scope_note is not None:
+        coverage_note += f" {scope_note}"
+
+    comparison_note = (
+        "The comparison records differences between captured entries. The baseline trust blockers "
+        "in result_reasons prevent a trusted recovery verdict."
+        if comparison is not None else
+        "Comparison preconditions prevented the join. Coverage and differences were not evaluated."
+    )
     limitations = list(dict.fromkeys([
-        *record["limitations"],
-        *observation.limitations,
+        *(record["limitations"] if saved.record_error is None else ()),
+        *(observation.limitations if observation is not None else ()),
         "Alternate data streams and hard links are not probed per object.",
         "No protected expected digest was supplied for the saved baseline. "
         "Read-back validation checks the stored artifacts for internal consistency only.",
         "Selection identifies the reference for comparison. The declared provider and recovery point "
         "have not been independently accepted.",
-        "Timestamps use the local clock. Timing and whole-workspace quiescence are unsubstantiated.",
-        "Control and isolation are unsubstantiated. The baseline store's write boundary is unknown.",
-        "The comparison records differences between captured entries. The baseline trust blockers "
-        "in result_reasons prevent a trusted recovery verdict.",
+        "Verification uses the local clock. Time-source boundaries, timing and whole-workspace "
+        "quiescence are unsubstantiated.",
+        "Control and isolation are unsubstantiated. Storage write paths and shared failure domains are unknown.",
+        comparison_note,
         "This run does not substantiate the conformance scenarios for independent execution "
         "or baseline-store protection.",
     ]))
+    if integrity_arrangement in ("protected_outside", "protected_inside_separated"):
+        limitations.append(
+            "The record's protection declaration lacks independently verified continuous protection."
+        )
+    for label, error in (
+        ("Saved baseline record", record_error),
+        ("Baseline manifest", baseline.error),
+        ("Observed manifest", observed.error if observed is not None else None),
+    ):
+        if error is not None:
+            limitations.append(f"{label} validation failed: {error}")
+    if observation is None:
+        limitations.append("The workspace was not captured because the saved baseline could not be validated.")
 
     return {
         "report_schema": "apriv-report/0.1",
         "report_id": "vr-" + uuid.uuid4().hex,
         "apriv_version": __version__,
         "adapter": {"name": capture["adapter"], "version": capture["adapter_version"]},
-        "started_at": started_at,
+        "started_at": capture["started_at"],
         "finished_at": utc_timestamp(),
-        "time_source": capture["time_source"],
+        "time_source": {**capture["time_source"], "trust_boundary": "unknown"},
         "scope": {
-            "root_id": scope["root_id"],
-            "recovery_point_id": scope["recovery_point_id"],
+            "root_id": scope.get("root_id"),
+            "recovery_point_id": scope.get("recovery_point_id"),
             "include": None,
-            "exclude": scope["ignore"],
-            "coverage_note": (
-                f"Ignored paths excluded. The saved record lists {record['ignored_path_count']} paths. "
-                f"The observation counted {observation.ignored_path_count} paths."
-            ),
+            "exclude": scope.get("ignore"),
+            "coverage_note": coverage_note,
         },
         "invariant_set": {"applied": "domain_default", "explicit": False},
         "independence": {
-            "control": {"declared": "UNKNOWN", "substantiated": "UNKNOWN"},
-            "isolation": {"declared": "UNKNOWN", "substantiated": "UNKNOWN"},
-            "evaluated_party_write_paths": ["baseline store unknown", "report destination unknown"],
+            "control": {
+                "declared": "UNKNOWN", "substantiated": "UNKNOWN",
+                "invocation_component": invocation_component,
+                "trigger_component": None, "trigger_identity": None,
+                "limitations": ["The triggering component and identity are unverified."],
+            },
+            "isolation": {
+                "declared": "UNKNOWN", "substantiated": "UNKNOWN",
+                "separate_process": None, "shared_failure_domains": None,
+            },
+            "evaluated_party_write_paths": [
+                "baseline store unknown", "evidence store unknown", "report destination unknown",
+            ],
         },
         "policy": {
             **{key: policy[key] for key in ("policy_id", "version", "author", "author_relation")},
@@ -88,28 +140,33 @@ def build_report(
             "limitations": ["Built-in default. The installation's write boundary is unknown."],
         },
         "baseline": {
-            "baseline_id": record["baseline_id"],
-            "task_id": record["task_id"],
+            "baseline_id": saved.selected_id,
+            "task_id": saved.declared_task_id,
             "selected_by": "user",
             **_manifest_reference(baseline),
-            "validated": True,
-            "record_digest": {"value": sha256_prefixed(canonical_bytes(record)), "held_at": "report"},
+            "validated": baseline_validated,
+            "record_digest": (
+                {"value": saved.record_digest, "held_at": "report"}
+                if saved.record_digest is not None else None
+            ),
             "dimensions": classification.dimensions,
-            "integrity_arrangement": "unprotected",
+            "integrity_arrangement": integrity_arrangement,
+            "integrity_arrangement_status": (
+                "declared_only" if integrity_arrangement is not None else "not_established"
+            ),
         },
         "observed": _manifest_reference(observed),
         "evidence": {
-            "baseline": {"status": "observed", "record": record, "manifest": baseline},
-            "observed": {
-                "status": "observed",
-                "manifest": observed,
-                "collection_issues": [issue.as_dict() for issue in observation.issues],
-            },
+            "baseline": {"status": "observed", "record": record, "manifest": baseline.document},
+            "observed": observed_evidence,
             "policy_instance": policy,
         },
-        "comparison": {"performed": True, "outcome": comparison.outcome},
-        "discrepancies": comparison.discrepancies,
-        "coverage_gaps": comparison.coverage_gaps,
+        "comparison": {
+            "performed": comparison is not None,
+            "outcome": comparison.outcome if comparison is not None else "NOT_PERFORMED",
+        },
+        "discrepancies": comparison.discrepancies if comparison is not None else [],
+        "coverage_gaps": comparison.coverage_gaps if comparison is not None else [],
         "diagnostic_only": classification.diagnostic_only,
         "metadata_shortcut": {"used": False, "declared_assumption": None, "measured_false_negative": None},
         "limitations": limitations,

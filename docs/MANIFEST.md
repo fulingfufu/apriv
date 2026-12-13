@@ -43,6 +43,8 @@ These MUST be declared as out of scope in the report. They MUST NOT be silently 
 
 Links are read with `lstat` semantics. A link is recorded by its target string and is never followed during capture. A dangling link is therefore a normal entry, not an error. A directory that is a link is not descended into.
 
+A `t=l` entry MUST carry a target string in `lt` (§3.1 and §3.3). When a reparse point cannot be opened to read its target and the capture can retain the entry, capture records `t=o` with `obs`. The join treats that observation as a coverage gap (§10.2). In the Windows adapter, failures reading or validating the target after opening the handle fail capture.
+
 ---
 
 ## 2. Path Model
@@ -71,7 +73,7 @@ Collision handling is defined at two separate layers, and an implementation MUST
 - **Capture layer.** A capture MAY refuse a tree that contains a collision under the declared `case` or `normalize`. When it refuses, it MUST fail closed, produce no manifest, and report an *operational capture failure*. A capture failure is not a verification result: no verification report may be emitted in its place, and no result token may be used to describe it. A capture MUST NOT drop or merge one of the colliding paths in order to obtain a manifest.
 - **Comparison layer.** If either input manifest contains a collision under its own declared `case` or `normalize`, the comparison MUST report `ambiguous` and the verification result is UNKNOWN. This rule applies to the baseline manifest and to the observed manifest independently, whether this implementation produced them or they were supplied as a conformance vector.
 
-A normalized-path collision (`normalize: nfc`) is handled exactly like a case collision at both layers.
+A normalized-path collision (`normalize: nfc`) is handled exactly like a case collision at both layers. For the comparison precheck, use the supported fold modes that the candidate actually declares, applying NFC before case folding when both are declared. A missing or invalid mode contributes no transform. A collision between two distinct valid paths can be established with those local declarations even when other fields fail validation (§10.3.3).
 
 If two implementations declare different `normalize` values, their `scope_hash` differs and comparison MUST NOT proceed.
 
@@ -99,7 +101,7 @@ A capture that cannot establish these MUST NOT emit a manifest with zero entries
 | `s` | `t=f` | integer | size in bytes, as reported by the directory enumeration that produced this entry. When the content is read, the size reported by the opened handle MUST agree with it; the enumeration value is retained when the content cannot be read |
 | `h` | `t=f` | string | `sha256:` + 64 lowercase hex digits of content |
 | `lt` | `t=l` | string | link target string, unmodified, not resolved |
-| `obs` | only when not cleanly read | string | `denied`, `io_error`, or `vanished`: the object's content could not be read. `p`, `t` and `s` remain observations from the directory enumeration and are not withdrawn by `obs` |
+| `obs` | only when not cleanly read | string | `denied`, `io_error`, or `vanished` records an incomplete observation of the entry. The enumerated path and any observed regular-file type and size are retained. An unreadable reparse point retained by capture uses `t=o` (§1.3) |
 | `m` | never required | integer | modification time in nanoseconds, informational only |
 
 ### 3.2 Projection Eligibility
@@ -285,7 +287,7 @@ Ignore patterns exist to keep the question stable across runs, not to hide state
 
 ## 8. Integrity References and Unsigned Manifests
 
-`root_hash` is an integrity reference only when its expected value is protected from the evaluated party. Three arrangements are distinguished, and the report must state which one applies:
+`root_hash` is an integrity reference only when its expected value is protected from the evaluated party. The report distinguishes three arrangements and records the available declaration and its status (§11.6).
 
 | Arrangement | Meaning | Consequence |
 |---|---|---|
@@ -295,7 +297,7 @@ Ignore patterns exist to keep the question stable across runs, not to hide state
 
 ### 8.1 Evidence Required to Claim a Protected Arrangement
 
-The arrangement is a property of where the expected value lives. A report may claim it only from evidence the verifier collected, not from the invoking party's description of it. Evidence that a verification can collect about a location is limited to what the platform exposes at that moment: the location's normalised path and volume, whether it lies inside the workspace or the baseline store, the security descriptor governing it, and the identity under which the verifier runs.
+The arrangement is a property of where the expected value lives. A verifier needs its own evidence to confirm an arrangement. The report may retain the declaration with the status defined in §11.6. Evidence that a verification can collect about a location is limited to what the platform exposes at that moment: the location's normalised path and volume, whether it lies inside the workspace or the baseline store, the security descriptor governing it, and the identity under which the verifier runs.
 
 Checking an arrangement at verification time shows who can write the value **now**. It does not show that the value was protected continuously since capture, and it cannot show what the expected value was when it was created. A verifier that has no mechanism for the continuous-protection question MUST record the protection as `declared_only` and MUST say so in `limitations`. Version 0.1.0 defines no such mechanism; signature schemes and anchoring services remain open questions (§13).
 
@@ -344,20 +346,24 @@ Inputs: a selected baseline manifest candidate `B` and an observed manifest cand
 
 ### 10.1 Preconditions
 
-Each condition failing produces UNKNOWN, with the reason recorded:
+Each failed condition contributes its reason. A V reason blocks the join and yields `UNKNOWN / NOT_PERFORMED`. A T reason blocks a trusted verdict. When the comparison preconditions permit the join and it succeeds, a T reason yields a diagnostic `UNKNOWN` with the comparison records retained (§10.3.2–§10.3.4).
 
-| Condition | Reason |
-|---|---|
-| `schema` or `domain` differs | `schema_mismatch` |
-| `hash_alg` differs or is not `sha256` | `hash_algorithm` |
-| `scope_hash` differs | `scope_mismatch` |
-| `root_id` differs | `root_mismatch` |
-| Either manifest invalid per §3.3 | `invalid_manifest` |
-| Baseline integrity reference unprotected per §8 and policy disallows it | `integrity_reference` |
-| Baseline required dimension unestablished | `baseline_dimension:<name>` |
-| Policy instance invalid | `invalid_policy` |
-| Either manifest contains a path collision under its declared `case` or `normalize` (§2.3) | `ambiguous` |
-| `entries` empty while `expect_empty_root` is false | `invalid_manifest` |
+| Condition | Reason | Class |
+|---|---|---|
+| `schema` or `domain` differs | `schema_mismatch` | V |
+| `hash_alg` differs or is not `sha256` | `hash_algorithm` | V |
+| `scope_hash` differs | `scope_mismatch` | V |
+| `root_id` differs | `root_mismatch` | V |
+| Either manifest invalid per §3.3 or §6.4 | `invalid_manifest` | V |
+| Policy requires a protected integrity reference and its protection is unestablished (§8) | `integrity_reference` | T |
+| A required baseline dimension is unestablished | `baseline_dimension:<name>` | T |
+| Policy instance invalid | `invalid_policy` | T |
+| Either manifest contains a path collision under its declared `case` or `normalize` (§2.3) | `ambiguous` | V |
+| `entries` empty while `expect_empty_root` is false | `invalid_manifest` | V |
+
+For the supported profile, a non-`sha256` algorithm declaration fails both the algorithm compatibility check and the profile validity rule (§6.4). Collect `hash_algorithm` and `invalid_manifest` once each. For a prohibited algorithm, the algorithm violation establishes invalidity before root-hash recomputation. Retain the original declaration as evidence.
+
+`root_mismatch` compares the two available non-empty `scope.root_id` strings independently of full scope validation. `scope_mismatch` requires two valid `scope_hash` values. Both use the profile applicability rules in §10.3.3.
 
 `ambiguous` is a comparison-layer condition. It is not a substitute for a capture failure: if a capture refused the tree, no manifest exists, comparison never starts, and no verification report is produced.
 
@@ -375,10 +381,10 @@ Difference detection and coverage detection are two independent dimensions of th
 |---|---|
 | In `B`, absent in `O` | `REMOVED_SINCE_BASELINE` |
 | Absent in `B`, in `O` | `RESIDUAL` |
-| `t` differs | `TYPE_CHANGED` |
+| `t` differs, except for a `t=l` entry paired with `t=o` carrying `obs` | `TYPE_CHANGED` |
 | `t=f`, `s` differs | `CONTENT_CHANGED` |
 | `t=f`, `s` equal, `h` differs | `CONTENT_CHANGED` |
-| `t=l`, `lt` differs | `LINK_CHANGED` |
+| Both entries are `t=l` without `obs`, and `lt` differs | `LINK_CHANGED` |
 
 **Coverage records.** Where either side does not describe an observed object, the path also produces a coverage record:
 
@@ -398,10 +404,10 @@ Only difference records count as confirmed differences. A coverage record does n
 | Record | Requires | When `obs` is present on one side |
 |---|---|---|
 | `REMOVED_SINCE_BASELINE`, `RESIDUAL` | the path exists in exactly one of the two manifests | still emitted; the side that exists carries its own enumeration data |
-| `TYPE_CHANGED` | `t` on both sides | still emitted; `t` is an enumeration observation |
+| `TYPE_CHANGED` | `t` on both sides | still emitted when the types differ, except when a `t=o` entry with `obs` is paired with `t=l` |
 | `CONTENT_CHANGED` by size | `s` on both sides | still emitted; `s` is an enumeration observation on both sides |
 | `CONTENT_CHANGED` by hash | `h` on **both** sides | **never emitted**; the record cannot be confirmed from a hash that was not read |
-| `LINK_CHANGED` | `lt` on both sides | **never emitted**; a link whose target was not read has no `lt` |
+| `LINK_CHANGED` | `lt` on both `t=l` entries | an unreadable target retained as `t=o` with `obs` contributes a coverage gap without a target comparison (§1.3) |
 
 The enumeration size is evidence of a size, not of content. Two entries whose sizes agree, one of which carries `obs`, produce **no** difference record: the content was not compared and nothing confirms a change. A same-size pair never becomes `CONTENT_CHANGED` from the mere presence of `obs`.
 
@@ -456,6 +462,8 @@ Every reason token belongs to exactly one class. The class decides what the reas
 
 Reason collection is independent of the verdict and happens exactly once. Every precondition in §10.1, every condition of §10.4, and every relevant policy field is evaluated against the inputs at this step, and every condition that fails contributes its token to `result_reasons`, whatever its class. The **applicability** of each §10.4 condition is decided here; step 6 only consumes that decision and MUST NOT re-evaluate a condition or add a reason.
 
+Use the available header declarations to check profile and algorithm compatibility. When baseline validation prevents capture, the adapter contributes only its expected `schema` and `domain` to the header compatibility check. A missing or invalid `schema` or `domain` is a structural failure. With both supported declarations, apply full manifest validation and check the scope independently. With one supported declaration and the other missing or invalid, only the locally usable `root_id`, `case`, `normalize` and paths may inform body diagnostics. Full scope hashing requires both supported declarations. An explicit unsupported `schema` or `domain` limits checks on that candidate to compatibility of available header declarations and the presence and type of `schema` and `domain`. If both candidates declare the same unsupported schema or domain, that declaration contributes `invalid_manifest`.
+
 A T-class reason decides that the result cannot be a trusted PASS or DRIFT; it does not suppress an independently applicable P-class reason, and no reason is added that did not apply to the inputs.
 
 Tokens are deduplicated: a token appears at most once in `result_reasons`, and `baseline_dimension:<name>` is one token per distinct `<name>`. Each failing condition contributes exactly one token. Distinct conditions contribute their own tokens even when they share a root cause: an unsubstantiated quiescence fails both the `quiescence` requirement and the `capture_context` dimension, and an expected reference that is not established as protected fails both `integrity_reference` and `unsigned_baseline`. Two tokens for one condition are forbidden (§9.2); two tokens for two conditions are expected.
@@ -508,7 +516,7 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
   "apriv_version": "0.1.0",
   "adapter": { "name": "apriv-fs-adapter", "version": "0.1.0" },
   "started_at": "…", "finished_at": "…",
-  "time_source": { "kind": "local", "identity": "…", "resolution": "1s", "deviation": "…" },
+  "time_source": { "kind": "local", "identity": "…", "resolution": "1s", "deviation": "…", "trust_boundary": "unknown" },
   "scope": {
     "root_id": "ws-0001",
     "recovery_point_id": "rp-…",
@@ -517,9 +525,12 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
   },
   "invariant_set": { "applied": "domain_default", "explicit": false },
   "independence": {
-    "control": { "declared": "C2", "substantiated": "UNKNOWN", "trigger_identity": "…", "limitations": ["…"] },
+    "control": {
+      "declared": "C2", "substantiated": "UNKNOWN", "invocation_component": "apriv-cli",
+      "trigger_component": "…", "trigger_identity": "…", "limitations": ["…"]
+    },
     "isolation": { "declared": "I1", "substantiated": "I1", "separate_process": true, "shared_failure_domains": ["kernel", "host"] },
-    "evaluated_party_write_paths": ["evidence store (none)", "baseline store (none)"]
+    "evaluated_party_write_paths": ["baseline store unknown", "evidence store unknown", "report destination unknown"]
   },
   "policy": {
     "policy_id": "apriv-default", "version": "0.1.0",
@@ -533,12 +544,12 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
     "baseline_id": "bl-0001", "task_id": "task-0001", "selected_by": "user",
     "manifest_id": "…", "root_hash": "sha256:…", "manifest_digest": "sha256:…",
     "scope_hash": "sha256:…", "validated": true,
-    "record_digest": { "value": "sha256:…", "held_at": "external_reference" },
+    "record_digest": { "value": "sha256:…", "held_at": "report" },
     "dimensions": { "provenance": "declared_only", "capture_context": "declared_only",
-                    "integrity": "declared_only", "completeness": "not_established",
+                    "integrity": "not_established", "completeness": "not_established",
                     "relevance": "established", "isolation": "not_required",
                     "freshness": "not_required" },
-    "integrity_arrangement": "protected_outside"
+    "integrity_arrangement": "protected_outside", "integrity_arrangement_status": "declared_only"
   },
   "observed": {
     "manifest_id": "…", "root_hash": "sha256:…", "manifest_digest": "sha256:…", "scope_hash": "sha256:…"
@@ -548,7 +559,7 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
   "coverage_gaps": [],
   "diagnostic_only": true,
   "metadata_shortcut": { "used": false, "declared_assumption": null, "measured_false_negative": null },
-  "limitations": [],
+  "limitations": ["Continuous protection and the time-source boundary are unverified."],
   "result": "UNKNOWN",
   "result_reason": "integrity_reference",
   "result_reasons": ["integrity_reference", "unsigned_baseline",
@@ -558,11 +569,11 @@ A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md`
 }
 ```
 
-The values above are a worked example, not a passing run. Its inputs are: the default policy; a baseline captured by this implementation; no externally held expected reference; control declared `C2` but not substantiated; `QUIESCENT` declared but supported only by per-object checks. Under those inputs four required dimensions are not established, the expected reference is not established as protected, the manifest carries no established protected reference, and control and quiescence are not substantiated. The complete reason set and its order follow §10.3.3 and §11.2; `result_reason` is its first element.
+This example uses the default policy and a baseline record that declares `protected_outside`. The expected reference, `C2` control and whole-workspace quiescence lack the evidence required by policy. The example assumes an accepted recovery point and substantiated `I1` isolation. Four required baseline dimensions remain unestablished. The complete reason set follows §10.3.3 and §11.2. Its first element is `result_reason`.
 
-`baseline_id` identifies the selected stored baseline record. `selected_by` is `user` or `host`. `task_id` records the task associated with this verification when one applies; it MAY be `null` for a manually selected baseline with no task association. These fields record selection and association only and do not establish baseline trust.
+`baseline_id` identifies the selected stored baseline record. `selected_by` is `user` or `host`. `task_id` records the task association declared by the selected baseline record (§11.6). These fields record selection and association only and do not establish baseline trust.
 
-`baseline.record_digest` carries the digest defined in §6.6. `held_at` is `external_reference` when the expected value is held outside the baseline store, or `report` when the report carries the only copy; the value MUST NOT be read from a field of `record.json`, and `record_digest` MUST NOT appear inside that document.
+When available, `baseline.record_digest` carries the digest defined in §6.6 in `value`. `held_at` is `external_reference` when the expected value is held outside the baseline store, or `report` when the report carries the only copy. An unavailable digest is represented by `baseline.record_digest: null` (§11.6). The digest MUST be computed outside `record.json` and MUST NOT appear inside that document.
 
 `result_reason` is a stable machine-readable token from the tables in §10.1 and §10.4, so that two implementations can compare outcomes without parsing prose. `result_reasons` is the ordered set of every failing reason; its ordering, and the rule that `result_reason` equals its first element, are defined in §11.2.
 
@@ -620,7 +631,33 @@ Every recorded fact that a verdict relies on is marked with its status: `observe
 
 `control` and `isolation` are declared inputs of a verification (`SPEC.md` §6.9). An implementation MUST NOT infer either axis from the workspace, from a manifest, or from its own process arrangement. Each axis records `declared` and `substantiated` separately. Only `substantiated` is compared against `min_control_level` and `min_isolation_level`; a declared level the verifier did not substantiate is recorded as `declared_only`. An axis with no declaration records `UNKNOWN` for both. `declared_only`, `not_established`, `contradicted`, and `UNKNOWN` satisfy no minimum; only `substantiated` does.
 
-A verifier MUST recompute `root_hash` from the manifest value it received and MUST refuse to compare on mismatch. A report citing a hash without the manifest it hashed cannot be recomputed and is non-conformant.
+`control.trigger_component` and `control.trigger_identity` identify the upstream controller and its identity. `null` means the detail is unavailable. `control.invocation_component` identifies the known entry point, if available. The local CLI reports `apriv-cli` as its entry point. The observer identity remains part of capture provenance. `control.limitations` lists the limits of the control declaration.
+
+`isolation.separate_process` states whether the verifier uses a separate process relative to the evaluated system. `isolation.shared_failure_domains` lists the known shared failure domains. Each is `null` when undetermined. `evaluated_party_write_paths` describes the evaluated party's write access to each of baseline storage, evidence storage and the report destination, including an explicit description when access is unknown.
+
+The report's `time_source.trust_boundary` records the verification clock's relation to the evaluated boundary as `inside`, `outside` or `unknown`. It supplements the source descriptors in `SPEC.md` §11.1. The local CLI uses `unknown` for the verification clock, which it also uses for fresh capture. It retains the baseline's capture source and discloses that the time-source boundaries are unsubstantiated.
+
+A verifier MUST recompute `root_hash` from the supported manifest value before comparison and MUST refuse to compare on mismatch. A report citing a computed hash MUST include the manifest it hashed.
+
+### 11.6 Scope and Candidate References
+
+The top-level `baseline`, `observed` and `scope` are objects, including when the V gate stops comparison. The entry-slot rules in §11.1 apply only inside discrepancy and coverage records. Interpret nulls in the top-level objects by field:
+
+| Field | Meaning |
+|---|---|
+| `baseline.baseline_id`, `baseline.selected_by` | The explicit selection and its source, retained even if the candidate is invalid. |
+| `baseline.task_id` | The non-empty task ID declared by the supported record for the selected ID, even if another check failed. `null` means either no task declared or no usable declaration. The retained record distinguishes an explicit null association from a missing or invalid declaration. |
+| `baseline.validated` | `true` only if the record, manifest and their binding passed local validation. Baseline trust is assessed separately under §11.3. |
+| `baseline.integrity_arrangement` | The declaration in the selected record when `baseline.validated` is `true`. The values are `unprotected`, `protected_outside` and `protected_inside_separated`. `null` means the declaration is unavailable for a validated baseline. The parsed record remains in evidence. |
+| `baseline.integrity_arrangement_status` | The local verifier records `declared_only` when it presents the declaration and `not_established` when the arrangement field is `null`. Any policy requirement for protected integrity uses the verifier's own evidence (§8.1). |
+| `baseline.record_digest` | The whole field is `null` when local record validation or canonical digest computation fails. A record that passes its own checks retains its digest even if its manifest or binding fails. For a non-null object, both `value` and `held_at` have values as defined above. |
+| `baseline` / `observed`: `manifest_digest`, `manifest_id` | The validated canonical manifest digest and its use as the manifest ID. Both are `null` if there is no validated manifest for that side. This is independent of baseline record and binding validation. |
+| `baseline` / `observed`: `root_hash` | The candidate's declared root hash if the header identifies this profile and the declaration has the `sha256:` + 64 lowercase hex digit form. Otherwise it is `null`. A non-null declaration can survive a validation failure. A non-null `manifest_digest` for the same side establishes successful local recomputation, subject to the integrity boundary in §8. |
+| `baseline` / `observed`: `scope_hash` | The canonical hash of a valid scope from a candidate with both supported header declarations. It may be present even if another manifest or record check failed. `null` means no such scope is available for that side. |
+| `scope.root_id`, `scope.recovery_point_id`, `scope.exclude` | Copy the corresponding values (`exclude` from `ignore`) from the valid observed scope, falling back to the valid baseline scope. All three are `null` if neither scope is available. An empty `exclude` array is a known empty ignore list. |
+| `scope.include`, `scope.coverage_note` | `include: null` means the profile has no explicit include list. `coverage_note` describes available capture information and explains when the scope is taken from the baseline or is unavailable. Join coverage is evaluated only when `comparison.performed` is `true`. |
+
+For a V report, retain the parsed baseline record and parsed manifest candidate in `evidence.baseline.record` and `evidence.baseline.manifest`. A parse failure leaves the manifest slot `null` with the error in `limitations`. If capture was not attempted, `evidence.observed` is `null` and the four observed reference fields are `null`. When capture supplies a candidate, `evidence.observed` is an object carrying that candidate, including when it is invalid or has an unsupported profile. An evidence status of `observed` describes collection. Use the reference fields, `baseline.validated`, the applicable reasons and `limitations` to interpret validation separately. `comparison.performed: false` with `NOT_PERFORMED` identifies a join that was not run (§11.1).
 
 ---
 
@@ -628,11 +665,13 @@ A verifier MUST recompute `root_hash` from the manifest value it received and MU
 
 ### 12.1 Harness Assumption
 
-Unless a fixture states otherwise, each fixture is executed against this harness: default policy (`POLICY.md` §4); the baseline selected explicitly by the invoking party; provenance recorded and matched against a source that party accepted, where the acceptance is a declared premise and the dimension still depends on metadata integrity (§11.3); `QUIESCENT` declared together with its mechanism; a local time source recorded as not independently established; `recovery_point_id` accepted; `expect_empty_root: false`; observed state captured by reusing the baseline scope verbatim (§4.1).
+Unless a fixture states otherwise, its definition assumes the default policy (`POLICY.md` §4). The invoking party explicitly selects the baseline and accepts a provenance source. The harness compares the recorded provenance with that source. This acceptance is a declared premise, and the provenance dimension still depends on metadata integrity (§11.3). The fixture assumes a `QUIESCENT` declaration with its mechanism, a local time source recorded as not independently established, an accepted `recovery_point_id`, and `expect_empty_root: false`. The observation reuses the baseline scope verbatim (§4.1).
 
-A fixture whose expectation depends on a condition this harness cannot establish — an anchored integrity reference, an authenticated trigger, or substantiated quiescence — is not runnable to its original expectation in version 0.1.0. Such a fixture is still executed, but the run is recorded as **diagnostic**: it asserts the comparison outcome (`MATCH` / `DIFFERENCES`), `result: UNKNOWN`, and the blocking reasons, and it MUST NOT be reported as the original fixture passing. When the harness gains the missing condition, the original expectation becomes the assertion again.
+A fixture whose expectation depends on a condition this harness cannot establish — an anchored integrity reference, an authenticated trigger, or substantiated quiescence — is not runnable to its original expectation in version 0.1.0. A **diagnostic** run of such a fixture asserts the comparison outcome (`MATCH` / `DIFFERENCES`), `result: UNKNOWN`, and the blocking reasons. Its result is recorded as diagnostic under §12.3. When the harness gains the missing condition, the original expectation becomes the assertion again.
 
 ### 12.2 Notation
+
+The repository contains independently reviewed `scope_hash` and `root_hash` values for `empty-tree` and `empty-file`. Expected root hashes for the remaining fixtures have yet to be recorded. The `Expected` column in §12.3 defines the required results. [Recorded hash vectors](../conformance/expected-hashes.json)
 
 | Token | Meaning |
 |---|---|
@@ -696,13 +735,13 @@ Path length is measured in UTF-16 code units of the manifest path `p`: relative,
 | F27-root-missing | root deleted before capture | — | `cap` on a missing root | Capture fails, no manifest; verification does not start | D | capture |
 | F28-no-levels-declared | valid trees; the invocation declares no control level and no isolation level | — | `cap->B; cap->O; ver` with no C/I declaration | UNKNOWN; both axes recorded as `substantiated: UNKNOWN`; reasons ⊇ {`control_level`, `isolation_level`} | D | runnable |
 
-The `0.1.0 run` column states how a fixture is exercised in this version, not whether it passes:
+The `0.1.0 run` column specifies how to exercise each fixture. The complete conformance runner is pending. The current tests cover selected scenarios and Manifest vectors.
 
 | Value | Meaning |
 |---|---|
 | `runnable` | Runnable to its original expectation with the 0.1.0 harness. |
 | `vector` | Runnable to its original expectation using supplied manifests instead of capture. |
-| `diagnostic` | Executed, but asserts `comparison.outcome`, the record kinds named in `Expected`, `result: UNKNOWN`, and the listed reason tokens as a required subset. The run is a diagnostic and MUST NOT be recorded as the original fixture passing. |
+| `diagnostic` | Asserts `comparison.outcome`, the record kinds named in `Expected`, `result: UNKNOWN`, and the listed reason tokens as a required subset. The run is a diagnostic and MUST NOT be recorded as the original fixture passing. |
 | `capture` | A capture-layer test. It produces an operational outcome, not a verdict. |
 | `SKIP` | The host lacks the capability the input needs (for example symlink creation). |
 | `N/A` | The platform cannot represent the input; §12.4 applies. |
@@ -715,7 +754,7 @@ The following fixtures keep their original specification semantics. They are **n
 
 | ID | Why it is not applicable here |
 |---|---|
-| F20-special-file | NTFS has no FIFO. The `o` type is produced only for objects that exist on this domain — junctions and unrecognized reparse points — not for a FIFO. |
+| F20-special-file | NTFS has no FIFO. Examples of entries recorded as `t=o` on this domain include junctions, unrecognized reparse points, and the unreadable reparse points described in §1.3. |
 | F22-permission-only | `0644`/`0600` have no NTFS representation; `chmod` changes only the read-only attribute, so the stated mutation produces no metadata other than an out-of-scope attribute. |
 | F25-invalid-utf8-name | NTFS names are UTF-16 and the Win32 APIs take UTF-16 names, so the fixture's raw byte 0xFF cannot be materialized on this domain. §2.1 still defines byte escaping for paths that are not decodable as UTF-8 on platforms that can produce them; that rule is not withdrawn, it has no input here. |
 | F16b-deep-path-unsupported | A path beyond the platform limit cannot be created, so the fixture has no materializable input. |
@@ -732,8 +771,6 @@ Both use the status vocabulary of §12.3: F20w is `diagnostic` in 0.1.0, and F22
 Mapping to `SPEC.md` §14.1 scenarios: A → F01–F04, F06, F08, F16a, F19, F21, F22; B → F05, F10–F12, F15, F17, F18, F23; C → F07, F09, F16b, F20, F25, F26; D → F13, F14, F24, F27, F28; E → requires a tampering harness outside `SPEC.md` §14.1's declared scope and is recorded as not covered in 0.1.0 conformance; F → concurrency fixture is not included in 0.1.0 conformance and is recorded as not covered.
 
 Scenario E (tamper attempt) and Scenario F (concurrent modification) are deliberately not represented by fixtures in this version. They require a harness that controls timing or permissions outside the comparison itself, which is additional test infrastructure rather than additional specification. They remain required evaluation targets for the first implementation, and this gap must be stated in the report until they are added.
-
-`root_hash` values are recorded per implementation in `conformance/expected-hashes.json` once the first implementation exists. Until then they are `[PLACEHOLDER]`; the required results in the table above are the binding requirement.
 
 ---
 

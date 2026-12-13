@@ -357,7 +357,9 @@ The report must declare:
 
 A policy defined solely by the evaluated party remains usable for self-assessment, but must be reported as such and must not be presented as third-party assurance.
 
-A policy must be an instance of the schema in [POLICY.md](POLICY.md). Every report must cite the policy instance, its digest, and the specific fields the conclusion depends on; a result citing none cannot claim PASS. Where the policy leaves a field unset, the schema default applies, and an implementation must not substitute its own threshold.
+A policy must be an instance of the schema in [POLICY.md](POLICY.md). Every report must cite the policy instance, its digest, and the specific fields the conclusion depends on; a result citing none cannot claim PASS.
+
+When a verification declares no policy, it must use the complete default instance in `POLICY.md` §4 and record its use in the report. A declared policy instance that lacks any required field is invalid and contributes `invalid_policy` under `POLICY.md` §3. Implementations must not fill in missing fields or substitute their own thresholds.
 
 ### 6.11 Execution Gating
 
@@ -571,13 +573,15 @@ The report format should include at least:
 
 Reports should distinguish evidence that confirms a discrepancy from evidence that is merely insufficient to draw a conclusion.
 
+When preconditions block comparison, the report must distinguish an observation that was not collected, a comparison that was not performed, unavailable reference values, and collected candidates that failed validation. Preserve the available candidate evidence and identify which reference values passed local validation. The workspace-fs field rules are defined in `MANIFEST.md` §11.6.
+
 Evidence storage should be protected according to the declared threat model. Where feasible, reports should include cryptographic references that allow later integrity checks. A report's own hash or signature does not prove that the original observations were complete or correct.
 
 ### 11.1 Report Time Source
 
 Every report must declare the source of its timestamps.
 
-The time source must be recorded as a structured object with four fields: `kind` (`external` or `local`), `identity`, `resolution`, and `deviation`. A record that states only the kind does not satisfy this requirement.
+The time source must be recorded as a structured object that includes `kind` (`external` or `local`), `identity`, `resolution` and `deviation`. Reports also disclose the source's relation to the evaluated trust boundary, including when that relation is unknown. The workspace-fs representation is defined in `MANIFEST.md` §11.5.
 
 A timestamp taken inside the same trust boundary as the evaluated system cannot establish ordering between an evaluation-relevant event, such as the completion of a rollback, and a verification step; a party able to change that system's clock can also change what the report shows. Where no source outside the evaluated boundary is available, the report must state that timing is not independently established, and any conclusion that depends on ordering must be limited accordingly.
 
@@ -595,7 +599,7 @@ This requires the procedure to be deterministic and specified, not merely descri
 - The hash algorithm and the byte-level serialization of every hashed input.
 - How a report references a baseline, and how that reference is checked.
 - The exact bytes hashed for each digest: canonical re-serialization, never the on-disk byte layout.
-- The permitted hash algorithms; version 0.1.0 permits `sha256` only, and any other value must make the manifest invalid rather than yield a permanent UNKNOWN.
+- The permitted hash algorithms. The 0.1.0 profile permits `sha256` only. A different algorithm declaration in that profile is both an algorithm incompatibility and an invalid manifest (`MANIFEST.md` §10.1).
 - The handling of a manifest missing required fields: rejected, never completed by inference.
 
 The file-system domain profile is defined in [MANIFEST.md](MANIFEST.md). An implementation that deviates from it must declare the deviation in its report and cannot claim conformance.

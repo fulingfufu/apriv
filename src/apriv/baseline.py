@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,23 @@ _RECORD_FIELDS = {
     "creation_status", "trust_status", "integrity_arrangement", "coverage_gaps",
     "ignored_path_count", "ignore_digest", "limitations",
 }
+
+
+@dataclass(frozen=True)
+class BaselineCandidate:
+    selected_id: str
+    record: dict[str, Any]
+    record_digest: str | None
+    manifest: Any
+    record_error: str | None
+    manifest_error: str | None
+
+    @property
+    def declared_task_id(self) -> str | None:
+        if self.record.get("schema") != _RECORD_SCHEMA or self.record.get("baseline_id") != self.selected_id:
+            return None
+        task_id = self.record.get("task_id")
+        return task_id if isinstance(task_id, str) and task_id else None
 
 
 def _outside_workspace(root: Path, store: Path) -> bool:
@@ -76,30 +94,63 @@ def _validate_record(value: Any) -> dict[str, Any]:
     return value
 
 
-def load_baseline(record_path: str | os.PathLike[str]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Read a saved record and manifest and verify their cross-references."""
+def read_baseline_candidate(record_path: str | os.PathLike[str]) -> BaselineCandidate:
+    """Load the selected artifacts before judging their validity."""
     path = Path(record_path)
     try:
-        record = _validate_record(load_json_document(path))
-        if record["manifest_path"] != "manifest.json":
-            raise BaselineStoreError("unsupported manifest reference")
-        if record["baseline_id"] != path.parent.name:
-            raise BaselineStoreError("baseline_id does not match its storage directory")
-        manifest_path = path.parent / "manifest.json"
-        manifest = load_manifest(manifest_path)
-        if record["root_hash"] != manifest["root_hash"]:
-            raise BaselineStoreError("record root_hash does not match the manifest")
-        if record["manifest_digest"] != manifest_digest(manifest):
-            raise BaselineStoreError("record manifest_digest does not match the manifest")
-        if record["recovery_point_id"] != manifest["scope"]["recovery_point_id"]:
-            raise BaselineStoreError("record recovery point does not match the manifest")
-        if record["root_id"] != manifest["scope"]["root_id"]:
-            raise BaselineStoreError("record root_id does not match the manifest")
-        if record["capture_completed_at"] != manifest["capture"]["finished_at"]:
-            raise BaselineStoreError("record capture time does not match the manifest")
-        return record, manifest
+        record = load_json_document(path)
+    except (OSError, ManifestValidationError) as exc:
+        raise BaselineStoreError(f"cannot resolve the selected record's manifest: {exc}") from exc
+    if not isinstance(record, dict) or record.get("manifest_path") != "manifest.json":
+        raise BaselineStoreError("unsupported manifest reference")
+
+    manifest = None
+    manifest_error = None
+    try:
+        manifest = load_json_document(path.parent / "manifest.json")
+    except OSError as exc:
+        raise BaselineStoreError(f"cannot read the selected manifest: {exc}") from exc
     except ManifestValidationError as exc:
-        raise BaselineStoreError(f"saved baseline is unreadable or invalid: {exc}") from exc
+        manifest_error = str(exc)
+
+    selected_id = path.absolute().parent.name
+    record_digest = None
+    record_error = None
+    try:
+        _validate_record(record)
+        if record["baseline_id"] != selected_id:
+            raise BaselineStoreError("baseline_id does not match its storage directory")
+        record_digest = sha256_prefixed(canonical_bytes(record))
+    except (BaselineStoreError, ValueError) as exc:
+        record_error = str(exc)
+    return BaselineCandidate(selected_id, record, record_digest, manifest, record_error, manifest_error)
+
+
+def validate_baseline_binding(record: dict[str, Any], manifest: dict[str, Any], digest: str) -> None:
+    if record["root_hash"] != manifest["root_hash"]:
+        raise BaselineStoreError("record root_hash does not match the manifest")
+    if record["manifest_digest"] != digest:
+        raise BaselineStoreError("record manifest_digest does not match the manifest")
+    if record["recovery_point_id"] != manifest["scope"]["recovery_point_id"]:
+        raise BaselineStoreError("record recovery point does not match the manifest")
+    if record["root_id"] != manifest["scope"]["root_id"]:
+        raise BaselineStoreError("record root_id does not match the manifest")
+    if record["capture_completed_at"] != manifest["capture"]["finished_at"]:
+        raise BaselineStoreError("record capture time does not match the manifest")
+
+
+def load_baseline(record_path: str | os.PathLike[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read a saved record and manifest and verify their cross-references."""
+    candidate = read_baseline_candidate(record_path)
+    error = candidate.record_error or candidate.manifest_error
+    if error is not None:
+        raise BaselineStoreError(f"saved baseline is invalid: {error}")
+    try:
+        digest = manifest_digest(candidate.manifest)
+    except ManifestValidationError as exc:
+        raise BaselineStoreError(f"saved baseline is invalid: {exc}") from exc
+    validate_baseline_binding(candidate.record, candidate.manifest, digest)
+    return candidate.record, candidate.manifest
 
 
 def create_baseline(
