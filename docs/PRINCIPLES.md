@@ -28,15 +28,17 @@ capture → compare → classify → report
 **"闭环可运行"的最低判据**（四条同时成立）：
 
 1. `apriv capture` 能对真实 NTFS 目录产出合法 manifest；
-2. `apriv verify` 对选定基线**真正执行** join、分类与报告生成（不再是返回 2 的空壳）；
+2. `apriv verify` 加载选定基线，完成 join、分类并生成报告；
 3. 报告包含 `comparison`（`performed`/`outcome`）、`discrepancies`、`coverage_gaps`、`result`、`result_reasons`/`result_reason` 与 `limitations`；
 4. 同一 fixture 重复执行结果一致，且判定可由报告自身材料复核（不依赖作者口头解释）。
 
-**关于 PASS 的一个事实（必须写明，不得回避）**：
+首个 Windows/NTFS 普通文件 fixture 已满足上述判据。改写前后文件大小相同，完成比较后得到 `DIFFERENCES` 和诊断性 `UNKNOWN`。 [实现进度与验证记录](PROGRESS.md)
 
-`MANIFEST` §8.1 明文规定 0.1.0 **不得**把 `integrity` 记为 `established`，而默认策略 `apriv-default/0.1` 要求受保护完整性引用。因此在**默认策略**下，MVP 跑通后的诚实结果是 `UNKNOWN`（原因含 `integrity_reference` / `unsigned_baseline` / `baseline_dimension:*`）。
+**默认 Policy 的判定边界**
 
-若要在 MVP 阶段观察并验证 `PASS` 路径，必须**显式声明一个宽松 Policy 实例**，并由报告 `limitations` 逐条列出放宽项（`POLICY` §4 已要求"a report that does not name it is non-conformant"）。
+`MANIFEST` §8.1 明文规定 0.1.0 **不得**把 `integrity` 记为 `established`，而默认 Policy `apriv-default`（版本 `0.1.0`）要求受保护完整性引用。因此在**默认策略**下，MVP 跑通后的诚实结果是 `UNKNOWN`（原因含 `integrity_reference` / `unsigned_baseline` / `baseline_dimension:*`）。
+
+当前 CLI 只应用内置默认 Policy。今后若使用宽松 Policy 验证 `PASS` 路径，须按 `POLICY.md` §4 显式引用该实例，并在报告 `limitations` 中说明各项放宽。
 
 **禁止**：为凑出 PASS 而修改默认策略、伪造锚点、或把 `UNKNOWN` 表述为"已验证通过"。
 
@@ -69,13 +71,15 @@ capture → compare → classify → report
 
 | 文档 | 角色 | 当前是否更新 |
 |---|---|---|
-| `README.md` / `README.zh-CN.md` | 项目门面 + 当前实现状态 | **随状态更新** |
-| `docs/SPEC.md` / `SPEC.zh-CN.md` | 规范（目标能力与判定语义） | 规范条文不动；仅在状态横幅补当前范围 |
-| `docs/MANIFEST.md` | 域 profile：manifest、投影、root_hash、比较、报告、vector | 规范条文不动 |
-| `docs/POLICY.md` | `policy/0.1` 字段与 PASS 绑定表 | 规范条文不动 |
+| `README.md` / `README.zh-CN.md` | 项目入口、CLI 用法和测试入口 | **随状态更新** |
+| `docs/SPEC.md` / `docs/SPEC.zh-CN.md` | 英文规范及中文译本，定义目标能力与判定语义 | 同步实现状态栏 |
+| `docs/MANIFEST.md` | 域 profile，定义 Manifest、投影、`root_hash`、比较、报告和向量 | 同步实现状态栏与章节引用 |
+| `docs/POLICY.md` | `apriv-policy/0.1` 字段与判定门槛 | 同步实现状态栏 |
 | `docs/PROGRESS.md` | **唯一权威进度**（当前状态、下一步） | **每轮完整覆写** |
 | `docs/SESSION_HANDOFF_2026-12-11.md` | 历史交接（其批次与前置流程属过去） | 仅加历史标注 |
-| `docs/reviews/kimi-stage1-final.md` | 历史审查原文归档 | **不改内容** |
+| `docs/reviews/kimi-stage1-final.md` | 阶段 1 审查原文 | 历史归档 |
+| `docs/reviews/FIRST_FIXTURE_REVIEW.md` | 首个真实诊断闭环的独立审查、实测证据与范围 | 历史归档 |
+| `docs/reviews/CI_IMPLEMENTATION_REPORT.md` | CI 配置、本地验证与 GitHub Actions 证据 | 随可核验记录更新 |
 | `research/windows/PROGRESS.md` | 并行 Windows 研究线自有进度 | **本项目不得修改** |
 | `F:\APRIV\` 下的统一稿 v1.0/v1.0.1、KIR 报告 | 设计稿与外部审查材料（不在仓库内） | 作为设计参考，不构成当前阻塞清单 |
 

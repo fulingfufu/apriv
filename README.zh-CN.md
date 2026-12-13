@@ -8,9 +8,56 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-**状态：早期实现阶段。** Windows 基线采集和首个诊断验证 fixture 已跑通。USN、VSS、签名锚点、外部锚定、数据库、多 Agent 协作**在本仓库中不存在**。当前范围与开发原则见 [docs/PRINCIPLES.md](docs/PRINCIPLES.md)。
+APRIV 0.1.0 处于早期实现阶段。它能在 Windows/NTFS 上采集基线，再用内置默认 Policy 比较当前工作区。完成比较后生成诊断性 `UNKNOWN` 报告。 [项目状态](docs/PROGRESS.md)
 
 ---
+
+## 快速开始
+
+在已安装 Python 3.11 和 `py` 启动器的 Windows 上，从仓库根目录用 PowerShell 7 执行。`$Demo` 请放在本地 NTFS 卷上，路径及其祖先目录不应包含重解析点。
+
+```powershell
+py -3.11 -m venv .venv
+$Python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $Python -m pip install ".[test]"
+```
+
+示例先采集 `payload/state.bin`，再改写文件内容。改写前后均为 6 字节，验证使用已保存的基线。
+
+```powershell
+$Demo = Join-Path $env:TEMP ("apriv-demo-" + [Guid]::NewGuid().ToString("N"))
+$Root = Join-Path $Demo "workspace"
+$Store = Join-Path $Demo "baselines"
+New-Item -ItemType Directory -Path (Join-Path $Root "payload") -Force | Out-Null
+$File = Join-Path $Root "payload\state.bin"
+[IO.File]::WriteAllBytes($File, [Text.Encoding]::UTF8.GetBytes("alpha`n"))
+
+$Capture = & $Python -m apriv capture --root $Root --store $Store `
+    --root-id ws-demo --recovery-point-id rp-demo
+if ($LASTEXITCODE -ne 0) { throw "capture exited with $LASTEXITCODE" }
+$Baseline = $Capture | ConvertFrom-Json
+
+[IO.File]::WriteAllBytes($File, [Text.Encoding]::UTF8.GetBytes("omega`n"))
+$Verify = & $Python -m apriv verify --root $Root --baseline $Baseline.record_path
+$VerifyExit = $LASTEXITCODE
+if ($VerifyExit -ne 2 -or -not $Verify) { throw "verify exited with $VerifyExit without an UNKNOWN report" }
+$ReportPath = Join-Path $Demo "verify.json"
+$Verify | Set-Content -LiteralPath $ReportPath -Encoding utf8
+$ReportPath
+```
+
+`capture` 必填 `--root`（工作区绝对路径）、`--store`（工作区外的存储目录）、`--root-id`（工作区标识）和 `--recovery-point-id`（声明的恢复点标识）。stdout 的 JSON 提供 `record_path` 和 `manifest_path`。请将 `$Store\<baseline-id>\record.json` 和 `manifest.json` 保存在原基线目录内。
+
+`verify` 必填 `--root` 和 `--baseline`，后者指向已保存的 `record.json`。命令向 stdout 写 JSON，示例将它保存到工作区外的 `$Demo\verify.json`。预期报告为 `DIFFERENCES`、一条 `CONTENT_CHANGED` 和诊断性 `UNKNOWN`，并带有 `diagnostic_only: true`。`MATCH` 表示比较未发现可确认差异，覆盖情况和最终判定分别查看 `coverage_gaps` 与 `result`。
+
+| 命令 | 退出码 | 含义 |
+|---|---:|---|
+| `capture` | `0` | 基线保存并读回成功，信任状态为 `not_evaluated`。 |
+| `capture` 或 `verify` | `1` | 整体操作失败。错误写入 stderr，无验证报告。 |
+| `verify` | `2` | stdout 已输出诊断性 `UNKNOWN` 报告。 |
+| CLI 参数解析 | `2` | 命令或参数无效，用法和错误写入 stderr。 |
+
+完整参数可通过 `& $Python -m apriv capture --help` 和 `& $Python -m apriv verify --help` 查看。安装后的 `apriv` 命令也接受同样的参数。
 
 ## 问题背景
 
@@ -61,7 +108,7 @@ APRIV 依据经过验证的恢复基线，将实际观测到的回滚后状态�
 |---|---|
 | `PASS` | 声明范围已检查完毕，必要不变量全部满足，证据与策略要求均达标 |
 | `DRIFT` | 有效证据确认了与声明恢复要求之间的差异 |
-| `UNKNOWN` | 现有证据无法确立任何一种结果 |
+| `UNKNOWN` | 现有证据不足以确定上述任一结果。报告仍可列出观察到的差异。 |
 
 `UNKNOWN` 不等于 `PASS`。绝不因为验证不完整就宣称系统已经恢复。
 
@@ -82,17 +129,17 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - [docs/SPEC.md](docs/SPEC.md) —— 0.1.0 规格，规范版本（英文）
 - [docs/SPEC.zh-CN.md](docs/SPEC.zh-CN.md) —— 规格的中文译本，非规范版本
 - [docs/MANIFEST.md](docs/MANIFEST.md) —— 工作区文件系统域规定：清单 Schema、投影与根哈希、隐式不变量集合、比对、报告 Schema、一致性向量
-- [docs/POLICY.md](docs/POLICY.md) —— `policy/0.1`：每次 PASS 所依据的接受门槛
+- [docs/POLICY.md](docs/POLICY.md) —— `apriv-policy/0.1` 和默认 Policy 实例
 - [docs/PROGRESS.md](docs/PROGRESS.md) —— 当前开发进度：已实现什么、未实现什么、下次从哪里接着做
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) —— 开发原则与当前 MVP 范围（与其他文档冲突时以它为准）
+- [首个 fixture 独立审查](docs/reviews/FIRST_FIXTURE_REVIEW.md) —— 首个真实诊断闭环的证据与结论
+- [CI 实施报告](docs/reviews/CI_IMPLEMENTATION_REPORT.md) —— 本地验证与首轮 GitHub Actions 运行
 
 规范文档以英文为准。只有规格提供了中文译本；域规定与策略 Schema 仅以英文发布。
 
 ## 项目状态
 
-早期实现阶段。0.1.0 定义了三份规范文档——规格、策略 Schema、工作区文件系统域规定——Windows 工作区适配器与基线采集已按这些规范实现。
-
-首个真实 fixture 在非空 NTFS 目录上完成 `capture → compare → classify → report`。普通文件同尺寸改写后，比较给出 `DIFFERENCES`，默认 Policy 给出诊断性 `UNKNOWN`。Fixture 与实测结果见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+首个真实 fixture 在非空 NTFS 工作区完成 `capture → compare → classify → report`。独立审查覆盖该 fixture 及实测的错误路径。 [审查结论](docs/reviews/FIRST_FIXTURE_REVIEW.md)
 
 已实现：
 
@@ -103,9 +150,9 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - 通过钉住的目录句柄枚举 NTFS 目录，每个条目按 128 位文件身份与真正打开的对象绑定。
 - 在同一已验证句柄上读取文件内容并计算哈希。
 - 通过句柄枚举统计被忽略子树的数量。
-- `apriv verify --root ROOT --baseline RECORD` 执行诊断验证，`RECORD` 指向已保存的 `record.json`。完成后向 stdout 输出 `UNKNOWN` 报告并返回 `2`。整体操作失败时向 stderr 输出错误并返回 `1`。
+- 内置默认 Policy 下的诊断比较与 JSON 报告。
 
-可信 `PASS`、`DRIFT` 和自定义 Policy 实例的路径仍未实现。
+可信 `PASS`、`DRIFT`、自定义 Policy 实例和全套 0.1 一致性验证仍待完成。ADS 内容和硬链接身份属于域外，报告按类别披露。 [当前限制](docs/PROGRESS.md)
 
 **当前范围之外、本就不存在（不要读成待办工作）**：
 
@@ -114,7 +161,9 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - 权限域（DACL/Owner）比较；ADS 内容；硬链接语义。
 - 数据库、多 Agent 协作。
 
-目前没有评估结果。`MANIFEST.md` 第 12 节的 fixture 尚未接入测试框架；采集成功也不等于可信：已保存的基线记录 `trust_status: not_evaluated`。在默认策略下，在出现可信完整性引用之前，端到端的诚实结果是 `UNKNOWN`；见 `docs/PRINCIPLES.md` 第 2 节。
+## 测试与 CI
+
+安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。Windows CI 在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。公开运行页可查看任务状态及产物列表，详细日志与产物下载需要登录 GitHub。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
 ## 许可证
 

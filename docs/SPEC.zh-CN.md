@@ -3,7 +3,7 @@
 **规格版本：** 0.1.0  
 **文档状态：** 草案（Draft）  
 **项目阶段：** 早期实现阶段\
-**实现状态：** Windows 基线采集和首个真实诊断验证 fixture 已实现。\
+**实现状态：** 已支持 Windows/NTFS 基线采集和内置默认 Policy 下的诊断性 `UNKNOWN` 报告。 [实现进度](PROGRESS.md)\
 **当前 MVP 范围：** 真实 fixture 跑通 `capture → compare → classify → report`；USN、VSS、签名锚点与外部锚定不在其内。开发原则与范围见 `docs/PRINCIPLES.md`。\
 **规范语言：** 英文版为规范版本，本文件为译本  
 **术语定义：** 见 1.1 节  

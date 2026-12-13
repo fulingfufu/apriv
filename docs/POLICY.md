@@ -1,7 +1,7 @@
 # APRIV Policy Schema — `policy/0.1`
 
 **Version:** 0.1.0 (Draft)
-**Status:** The built-in default policy is applied by the first diagnostic verification path.
+**Implementation status:** `verify` uses the built-in `apriv-default` instance, version `0.1.0`. `capture --policy-id` records provenance. Custom policy loading and trusted verdicts remain pending. [Implementation progress](PROGRESS.md)
 **Companion to:** `docs/SPEC.md` §6.10 and §10.1, `docs/MANIFEST.md` §11
 
 > This document is normative and is published in English only. `SPEC.zh-CN.md` is a translation of the specification; this schema has no translation and English governs.

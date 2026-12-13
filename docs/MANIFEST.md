@@ -1,7 +1,7 @@
 # APRIV Manifest — Workspace File-System Domain Profile
 
 **Version:** 0.1.0 (Draft)
-**Status:** Manifest construction, validation, root hashing and the first real diagnostic verification fixture are implemented.
+**Implementation status:** The Windows/NTFS CLI implements baseline capture and diagnostic comparison using the stored scope. Full conformance remains an evaluation target. [Implementation progress](PROGRESS.md)
 **Companion to:** `docs/SPEC.md` §11.2 and §14.3, `docs/POLICY.md`
 
 > Normative documents in this project are published in English. `SPEC.zh-CN.md` is a translation of the specification only; this profile has no translation and English governs.
@@ -12,7 +12,7 @@
 
 This profile fixes the parts of a verification that must not be left to interpretation: what is captured, how it is serialized, how it is hashed, how observed state is compared, and how a third party recomputes the same result.
 
-Revision note: this version resolves the contradictions found in review — the modification-time field conflicting with the root hash, the absent invariant basis, the missing root preconditions, and the unprotected integrity reference. It adds no new capability. Explicit invariant lists, signature schemes, policy distribution, and non-local filesystem support are recorded in §14 as open questions rather than specified here.
+Revision note: this version resolves the contradictions found in review — the modification-time field conflicting with the root hash, the absent invariant basis, the missing root preconditions, and the unprotected integrity reference. It adds no new capability. Explicit invariant lists, signature schemes, and non-local filesystem support are recorded as open questions in [§13](#13-open-questions). Policy distribution is addressed in [POLICY.md §8](POLICY.md#8-out-of-scope-for-policy01).
 
 The normative words MUST, MUST NOT, SHOULD, and MAY are used in the RFC 2119 sense.
 
@@ -328,7 +328,7 @@ That is a whole-tree equality claim. It is deliberately the strictest available 
 - If the policy declares `invariant_set: domain_default`, the default above applies and the report must say so.
 - If the policy declares `invariant_set: explicit`, or `invariant_set: both`, and this version has no explicit invariant syntax, the instance is **schema-valid but unsatisfiable for this domain**. The comparison may still run against the domain-default set and is retained as diagnostic evidence, but the required invariant set cannot be confirmed. The result is UNKNOWN with reason `invariant_set_unsupported`, which belongs to the T class (`§10.3.2`). This condition MUST NOT also emit `invalid_policy`: the instance is well-formed, and one condition contributes one token.
 
-An explicit invariant list is an open question (§14). Declaring the gap is required; inventing a syntax is not.
+An explicit invariant list is an open question ([§13](#13-open-questions)). Declaring the gap is required; inventing a syntax is not.
 
 ### 9.3 Why This Is Adequate for 0.1.0
 

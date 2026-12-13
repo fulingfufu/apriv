@@ -8,9 +8,56 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-**Status: early implementation.** Windows baseline capture and the first diagnostic verification fixture are working. USN, VSS, signature anchoring, external anchoring, databases and multi-agent coordination **do not exist** in this repository. See [docs/PRINCIPLES.md](docs/PRINCIPLES.md) for the current scope and development principles.
+APRIV 0.1.0 is in early implementation. It can capture a Windows/NTFS baseline and compare it with a fresh scan under the built-in default policy. Completed comparisons produce diagnostic `UNKNOWN` reports. [Project status](docs/PROGRESS.md)
 
 ---
+
+## Quick start
+
+Run these commands from the repository root in PowerShell 7 on Windows with Python 3.11 and the `py` launcher installed. Use a local NTFS directory with no reparse points in its path for `$Demo`.
+
+```powershell
+py -3.11 -m venv .venv
+$Python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $Python -m pip install ".[test]"
+```
+
+This example captures `payload/state.bin`, changes its contents while keeping it at six bytes, then verifies against the saved baseline.
+
+```powershell
+$Demo = Join-Path $env:TEMP ("apriv-demo-" + [Guid]::NewGuid().ToString("N"))
+$Root = Join-Path $Demo "workspace"
+$Store = Join-Path $Demo "baselines"
+New-Item -ItemType Directory -Path (Join-Path $Root "payload") -Force | Out-Null
+$File = Join-Path $Root "payload\state.bin"
+[IO.File]::WriteAllBytes($File, [Text.Encoding]::UTF8.GetBytes("alpha`n"))
+
+$Capture = & $Python -m apriv capture --root $Root --store $Store `
+    --root-id ws-demo --recovery-point-id rp-demo
+if ($LASTEXITCODE -ne 0) { throw "capture exited with $LASTEXITCODE" }
+$Baseline = $Capture | ConvertFrom-Json
+
+[IO.File]::WriteAllBytes($File, [Text.Encoding]::UTF8.GetBytes("omega`n"))
+$Verify = & $Python -m apriv verify --root $Root --baseline $Baseline.record_path
+$VerifyExit = $LASTEXITCODE
+if ($VerifyExit -ne 2 -or -not $Verify) { throw "verify exited with $VerifyExit without an UNKNOWN report" }
+$ReportPath = Join-Path $Demo "verify.json"
+$Verify | Set-Content -LiteralPath $ReportPath -Encoding utf8
+$ReportPath
+```
+
+`capture` requires `--root` (the absolute workspace path), `--store` (outside the workspace), `--root-id` (the workspace identifier), and `--recovery-point-id` (the declared recovery point). Its stdout JSON provides `record_path` and `manifest_path`. Keep `$Store\<baseline-id>\record.json` and `manifest.json` together in their original baseline directory.
+
+`verify` requires `--root` and `--baseline`. Pass the saved `record.json` as `--baseline`. The command writes JSON to stdout, and the example saves it to `$Demo\verify.json` outside the scanned tree. The example yields `DIFFERENCES`, one `CONTENT_CHANGED` discrepancy, and `UNKNOWN` with `diagnostic_only: true`. `MATCH` means the comparison found zero confirmed differences. Check `coverage_gaps` and `result` for what the report can conclude.
+
+| Command | Exit code | Meaning |
+|---|---:|---|
+| `capture` | `0` | Baseline saved and read back. Its trust status is `not_evaluated`. |
+| `capture` or `verify` | `1` | Operational failure. See stderr. No verification report is emitted. |
+| `verify` | `2` | A diagnostic `UNKNOWN` report is available on stdout. |
+| CLI argument parsing | `2` | Invalid command or arguments. Usage and the error appear on stderr. |
+
+Use `& $Python -m apriv capture --help` and `& $Python -m apriv verify --help` for the full option lists. The installed `apriv` command also accepts these arguments.
 
 ## The problem
 
@@ -61,7 +108,7 @@ Neither implies the other. C3 with I1 does not resist a host-level adversary, an
 |---|---|
 | `PASS` | Declared scope checked, required invariants satisfied, evidence and policy requirements met |
 | `DRIFT` | Valid evidence confirms a discrepancy from the declared recovery requirements |
-| `UNKNOWN` | The available evidence cannot establish either outcome |
+| `UNKNOWN` | The available evidence cannot establish either outcome. The report can still contain observed differences. |
 
 `UNKNOWN` is not `PASS`. A system is never declared recovered because verification was incomplete.
 
@@ -82,17 +129,17 @@ APRIV is not a file comparison tool. It is an attempt to specify the structured,
 - [docs/SPEC.md](docs/SPEC.md) — specification 0.1.0, normative (English)
 - [docs/SPEC.zh-CN.md](docs/SPEC.zh-CN.md) — Chinese translation of the specification, not normative
 - [docs/MANIFEST.md](docs/MANIFEST.md) — workspace file-system domain profile: manifest schema, projection and root hash, implicit invariant set, comparison, report schema, conformance vectors
-- [docs/POLICY.md](docs/POLICY.md) — `policy/0.1`: the acceptance thresholds every PASS is evaluated against
+- [docs/POLICY.md](docs/POLICY.md) — `apriv-policy/0.1` and its default policy instance
 - [docs/PROGRESS.md](docs/PROGRESS.md) — current development status: what is implemented, what is not, and where work resumes
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) — development principles and the current MVP scope (governs when other documents conflict)
+- [Independent fixture review](docs/reviews/FIRST_FIXTURE_REVIEW.md) — evidence and findings for the first real diagnostic fixture
+- [CI implementation report](docs/reviews/CI_IMPLEMENTATION_REPORT.md) — local results and the first GitHub Actions run
 
 The normative documents are English. `SPEC.zh-CN.md` is the only translation; the domain profile and the policy schema are published in English only.
 
 ## Project status
 
-Early implementation. Version 0.1.0 defines three normative documents — the specification, the policy schema, and the workspace file-system domain profile — and the Windows workspace adapter plus baseline capture are implemented against them.
-
-The first real fixture completes `capture → compare → classify → report` on a non-empty NTFS directory. Rewriting a regular file with different bytes of the same length yields `DIFFERENCES` and a diagnostic `UNKNOWN` under the default policy. See [docs/PROGRESS.md](docs/PROGRESS.md) for the fixture and test results.
+The first real fixture completes `capture → compare → classify → report` on a non-empty NTFS workspace. The independent review covers that fixture and the observed error paths. [Review findings](docs/reviews/FIRST_FIXTURE_REVIEW.md)
 
 Implemented:
 
@@ -103,9 +150,9 @@ Implemented:
 - NTFS directory enumeration through pinned directory handles, with each entry bound to the object that is opened by its 128-bit file identity.
 - File content read and hashed on the same verified handle.
 - Counting of ignored subtrees through handle enumeration.
-- Diagnostic verification via `apriv verify --root ROOT --baseline RECORD`, where `RECORD` is the saved `record.json`. A completed `UNKNOWN` report is written to stdout with exit code `2`. Operational failures use exit code `1` and stderr.
+- Diagnostic comparison and JSON reports under the built-in default policy.
 
-Trusted `PASS` and `DRIFT` and custom policy instances remain outside the implemented path.
+Trusted `PASS` and `DRIFT`, custom policy instances, and the full 0.1 conformance suite remain pending. ADS contents and hard-link identity are outside the profile, with category-level disclosures in the report. [Current limits](docs/PROGRESS.md)
 
 Absent by design, outside the current scope (do not read these as pending work):
 
@@ -114,7 +161,9 @@ Absent by design, outside the current scope (do not read these as pending work):
 - Permission-domain (DACL/Owner) comparison; ADS content; hard-link semantics.
 - Databases, multi-agent coordination.
 
-There are no evaluated results yet. The fixtures in `MANIFEST.md` §12 are not yet wired into a harness, and capture success is not a trust claim: a stored baseline records `trust_status: not_evaluated`. Under the default policy, an honest end-to-end result will be `UNKNOWN` until a trusted integrity reference exists; see `docs/PRINCIPLES.md` §2.
+## Tests and CI
+
+From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Windows CI runs the same suite on `windows-2025` with Python 3.11 x64 and retains JUnit XML. The public run page shows the job status and artifact listing. GitHub requires sign-in for detailed logs and artifact downloads. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
 ## License
 
