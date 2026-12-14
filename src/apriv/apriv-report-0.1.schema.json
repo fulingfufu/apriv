@@ -1,0 +1,717 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "APRIV report schema 0.1",
+  "description": "Structural contract for apriv-report/0.1 reports defined by MANIFEST.md section 11. Cross-field reason ordering and first-element equality are enforced by src/apriv/report_schema.py. Embedded evidence manifest and record interiors and evidence.policy_instance are intentionally left loose because their field contract is not yet fully specified.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "report_schema",
+    "report_id",
+    "apriv_version",
+    "adapter",
+    "started_at",
+    "finished_at",
+    "time_source",
+    "scope",
+    "invariant_set",
+    "independence",
+    "policy",
+    "baseline",
+    "observed",
+    "evidence",
+    "comparison",
+    "discrepancies",
+    "coverage_gaps",
+    "diagnostic_only",
+    "metadata_shortcut",
+    "limitations",
+    "result",
+    "result_reason",
+    "result_reasons"
+  ],
+  "properties": {
+    "report_schema": {
+      "const": "apriv-report/0.1"
+    },
+    "report_id": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "apriv_version": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "started_at": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "finished_at": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "time_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "identity", "resolution", "deviation", "trust_boundary"],
+      "properties": {
+        "kind": { "enum": ["local", "external"] },
+        "identity": { "$ref": "#/$defs/nonEmptyString" },
+        "resolution": { "$ref": "#/$defs/nonEmptyString" },
+        "deviation": { "$ref": "#/$defs/nonEmptyString" },
+        "trust_boundary": { "enum": ["inside", "outside", "unknown"] }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root_id", "recovery_point_id", "include", "exclude", "coverage_note"],
+      "properties": {
+        "root_id": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "recovery_point_id": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "include": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "exclude": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "coverage_note": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "invariant_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applied", "explicit"],
+      "properties": {
+        "applied": { "enum": ["domain_default", "explicit", "both"] },
+        "explicit": { "type": "boolean" }
+      }
+    },
+    "independence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["control", "isolation", "evaluated_party_write_paths"],
+      "properties": {
+        "control": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "declared",
+            "substantiated",
+            "invocation_component",
+            "trigger_component",
+            "trigger_identity",
+            "limitations"
+          ],
+          "properties": {
+            "declared": { "enum": ["C0", "C1", "C2", "C3", "UNKNOWN"] },
+            "substantiated": {
+              "enum": [
+                "C0", "C1", "C2", "C3",
+                "UNKNOWN", "declared_only", "not_established", "contradicted"
+              ]
+            },
+            "invocation_component": {
+              "type": ["string", "null"],
+              "minLength": 1
+            },
+            "trigger_component": {
+              "type": ["string", "null"],
+              "minLength": 1
+            },
+            "trigger_identity": {
+              "type": ["string", "null"],
+              "minLength": 1
+            },
+            "limitations": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "isolation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "declared",
+            "substantiated",
+            "separate_process",
+            "shared_failure_domains"
+          ],
+          "properties": {
+            "declared": { "enum": ["I0", "I1", "I2", "UNKNOWN"] },
+            "substantiated": {
+              "enum": [
+                "I0", "I1", "I2",
+                "UNKNOWN", "declared_only", "not_established", "contradicted"
+              ]
+            },
+            "separate_process": { "type": ["boolean", "null"] },
+            "shared_failure_domains": {
+              "type": ["array", "null"],
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "evaluated_party_write_paths": {
+          "type": "array",
+          "minItems": 3,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_id",
+        "version",
+        "policy_digest",
+        "author",
+        "author_relation",
+        "fields_relied_on",
+        "limitations"
+      ],
+      "properties": {
+        "policy_id": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "policy_digest": { "$ref": "#/$defs/digest" },
+        "author": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["identity", "kind"],
+          "properties": {
+            "identity": { "$ref": "#/$defs/nonEmptyString" },
+            "kind": {
+              "enum": ["specification", "user", "host", "vendor", "agent", "adapter"]
+            }
+          }
+        },
+        "author_relation": {
+          "enum": ["outside_evaluated", "host_of_evaluated", "evaluated_party", "unknown"]
+        },
+        "fields_relied_on": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "limitations": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline_id",
+        "task_id",
+        "selected_by",
+        "manifest_id",
+        "root_hash",
+        "manifest_digest",
+        "scope_hash",
+        "validated",
+        "record_digest",
+        "dimensions",
+        "integrity_arrangement",
+        "integrity_arrangement_status"
+      ],
+      "properties": {
+        "baseline_id": { "$ref": "#/$defs/nonEmptyString" },
+        "task_id": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "selected_by": { "enum": ["user", "host"] },
+        "manifest_id": { "$ref": "#/$defs/nullableDigest" },
+        "root_hash": { "$ref": "#/$defs/nullableDigest" },
+        "manifest_digest": { "$ref": "#/$defs/nullableDigest" },
+        "scope_hash": { "$ref": "#/$defs/nullableDigest" },
+        "validated": { "type": "boolean" },
+        "record_digest": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "held_at"],
+              "properties": {
+                "value": { "$ref": "#/$defs/digest" },
+                "held_at": { "enum": ["external_reference", "report"] }
+              }
+            }
+          ]
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provenance",
+            "capture_context",
+            "integrity",
+            "completeness",
+            "relevance",
+            "isolation",
+            "freshness"
+          ],
+          "properties": {
+            "provenance": { "$ref": "#/$defs/dimensionState" },
+            "capture_context": { "$ref": "#/$defs/dimensionState" },
+            "integrity": { "$ref": "#/$defs/dimensionState" },
+            "completeness": { "$ref": "#/$defs/dimensionState" },
+            "relevance": { "$ref": "#/$defs/dimensionState" },
+            "isolation": { "$ref": "#/$defs/dimensionState" },
+            "freshness": { "$ref": "#/$defs/dimensionState" }
+          }
+        },
+        "integrity_arrangement": {
+          "type": ["string", "null"],
+          "enum": [
+            "unprotected",
+            "protected_outside",
+            "protected_inside_separated",
+            null
+          ]
+        },
+        "integrity_arrangement_status": {
+          "enum": ["declared_only", "not_established"]
+        }
+      }
+    },
+    "observed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest_id", "root_hash", "manifest_digest", "scope_hash"],
+      "properties": {
+        "manifest_id": { "$ref": "#/$defs/nullableDigest" },
+        "root_hash": { "$ref": "#/$defs/nullableDigest" },
+        "manifest_digest": { "$ref": "#/$defs/nullableDigest" },
+        "scope_hash": { "$ref": "#/$defs/nullableDigest" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["baseline", "observed"],
+      "properties": {
+        "baseline": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["status", "record", "manifest"],
+          "properties": {
+            "status": { "enum": ["observed", "declared", "substantiated"] },
+            "record": { "type": "object" },
+            "manifest": { "type": ["object", "null"] }
+          }
+        },
+        "observed": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["status", "manifest", "collection_issues"],
+              "properties": {
+                "status": { "enum": ["observed", "declared", "substantiated"] },
+                "manifest": { "type": "object" },
+                "collection_issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "required": ["path", "kind", "detail"],
+                    "properties": {
+                      "path": { "$ref": "#/$defs/nonEmptyString" },
+                      "kind": { "$ref": "#/$defs/nonEmptyString" },
+                      "detail": { "$ref": "#/$defs/nonEmptyString" }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "policy_instance": {}
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["performed", "outcome"],
+      "properties": {
+        "performed": { "type": "boolean" },
+        "outcome": { "enum": ["NOT_PERFORMED", "MATCH", "DIFFERENCES"] }
+      }
+    },
+    "discrepancies": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/differenceRecord" }
+    },
+    "coverage_gaps": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/coverageRecord" }
+    },
+    "diagnostic_only": { "type": "boolean" },
+    "metadata_shortcut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["used", "declared_assumption", "measured_false_negative"],
+      "properties": {
+        "used": { "type": "boolean" },
+        "declared_assumption": { "type": ["string", "null"] },
+        "measured_false_negative": { "type": ["number", "string", "null"] }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "result": { "enum": ["PASS", "DRIFT", "UNKNOWN"] },
+    "result_reason": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/reasonToken" }
+      ]
+    },
+    "result_reasons": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/reasonToken" }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["comparison"],
+        "properties": {
+          "comparison": {
+            "required": ["performed"],
+            "properties": { "performed": { "const": false } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "comparison": {
+            "required": ["outcome"],
+            "properties": { "outcome": { "const": "NOT_PERFORMED" } }
+          },
+          "discrepancies": { "maxItems": 0 },
+          "coverage_gaps": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["comparison"],
+        "properties": {
+          "comparison": {
+            "required": ["performed"],
+            "properties": { "performed": { "const": true } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "comparison": {
+            "required": ["outcome"],
+            "properties": { "outcome": { "enum": ["MATCH", "DIFFERENCES"] } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["comparison"],
+        "properties": {
+          "comparison": {
+            "required": ["outcome"],
+            "properties": { "outcome": { "const": "MATCH" } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "discrepancies": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["comparison"],
+        "properties": {
+          "comparison": {
+            "required": ["outcome"],
+            "properties": { "outcome": { "const": "DIFFERENCES" } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "discrepancies": { "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["comparison"],
+        "properties": {
+          "comparison": {
+            "required": ["outcome"],
+            "properties": { "outcome": { "const": "NOT_PERFORMED" } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "comparison": {
+            "required": ["performed"],
+            "properties": { "performed": { "const": false } }
+          },
+          "discrepancies": { "maxItems": 0 },
+          "coverage_gaps": { "maxItems": 0 },
+          "result": { "const": "UNKNOWN" }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["result"],
+        "properties": { "result": { "const": "PASS" } }
+      },
+      "then": {
+        "properties": {
+          "comparison": {
+            "required": ["performed", "outcome"],
+            "properties": {
+              "performed": { "const": true },
+              "outcome": { "const": "MATCH" }
+            }
+          },
+          "discrepancies": { "maxItems": 0 },
+          "coverage_gaps": { "maxItems": 0 },
+          "diagnostic_only": { "const": false },
+          "result_reason": { "type": "null" },
+          "result_reasons": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["result"],
+        "properties": { "result": { "const": "UNKNOWN" } }
+      },
+      "then": {
+        "properties": {
+          "result_reason": { "type": "string" },
+          "result_reasons": { "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["result"],
+        "properties": { "result": { "const": "DRIFT" } }
+      },
+      "then": {
+        "properties": {
+          "comparison": {
+            "required": ["performed", "outcome"],
+            "properties": {
+              "performed": { "const": true },
+              "outcome": { "const": "DIFFERENCES" }
+            }
+          },
+          "discrepancies": { "minItems": 1 },
+          "diagnostic_only": { "const": false }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["result_reasons"],
+        "properties": { "result_reasons": { "maxItems": 0 } }
+      },
+      "then": {
+        "properties": { "result_reason": { "type": "null" } }
+      }
+    },
+    {
+      "if": {
+        "required": ["diagnostic_only"],
+        "properties": { "diagnostic_only": { "const": true } }
+      },
+      "then": {
+        "properties": {
+          "comparison": {
+            "required": ["performed"],
+            "properties": { "performed": { "const": true } }
+          },
+          "result": { "const": "UNKNOWN" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullableDigest": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/digest" }
+      ]
+    },
+    "dimensionState": {
+      "enum": ["established", "declared_only", "not_established", "contradicted", "not_required"]
+    },
+    "reasonToken": {
+      "type": "string",
+      "pattern": "^(?:invalid_manifest|schema_mismatch|root_mismatch|hash_algorithm|scope_mismatch|ambiguous|invalid_policy|integrity_reference|unsigned_baseline|invariant_set|invariant_set_unsupported|baseline_dimension:(?:provenance|capture_context|integrity|completeness|relevance|isolation|freshness)|policy_provenance|coverage_gap|control_level|isolation_level|quiescence|metadata_shortcut)$"
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["p", "t"],
+      "properties": {
+        "p": { "$ref": "#/$defs/nonEmptyString" },
+        "t": { "enum": ["f", "d", "l", "o"] },
+        "s": { "type": "integer", "minimum": 0 },
+        "h": { "$ref": "#/$defs/digest" },
+        "lt": { "type": "string" },
+        "obs": { "enum": ["denied", "io_error", "vanished"] },
+        "m": { "type": "integer" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["t"],
+            "properties": { "t": { "const": "f" } }
+          },
+          "then": {
+            "required": ["s"],
+            "oneOf": [
+              { "required": ["h"] },
+              { "required": ["obs"] }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": ["t"],
+            "properties": { "t": { "const": "l" } }
+          },
+          "then": {
+            "required": ["lt"]
+          }
+        }
+      ]
+    },
+    "nullableEntry": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/entry" }
+      ]
+    },
+    "differenceRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["p", "kind", "baseline", "observed"],
+      "properties": {
+        "p": { "$ref": "#/$defs/nonEmptyString" },
+        "kind": {
+          "enum": [
+            "REMOVED_SINCE_BASELINE",
+            "RESIDUAL",
+            "TYPE_CHANGED",
+            "CONTENT_CHANGED",
+            "LINK_CHANGED"
+          ]
+        },
+        "baseline": { "$ref": "#/$defs/nullableEntry" },
+        "observed": { "$ref": "#/$defs/nullableEntry" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": { "kind": { "const": "REMOVED_SINCE_BASELINE" } }
+          },
+          "then": {
+            "properties": {
+              "baseline": { "$ref": "#/$defs/entry" },
+              "observed": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": { "kind": { "const": "RESIDUAL" } }
+          },
+          "then": {
+            "properties": {
+              "baseline": { "type": "null" },
+              "observed": { "$ref": "#/$defs/entry" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["TYPE_CHANGED", "CONTENT_CHANGED", "LINK_CHANGED"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "baseline": { "$ref": "#/$defs/entry" },
+              "observed": { "$ref": "#/$defs/entry" }
+            }
+          }
+        }
+      ]
+    },
+    "coverageRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["p", "kind", "baseline", "observed"],
+      "properties": {
+        "p": { "$ref": "#/$defs/nonEmptyString" },
+        "kind": { "const": "COVERAGE_GAP" },
+        "baseline": { "$ref": "#/$defs/nullableEntry" },
+        "observed": { "$ref": "#/$defs/nullableEntry" }
+      },
+      "anyOf": [
+        {
+          "required": ["baseline"],
+          "properties": { "baseline": { "$ref": "#/$defs/entry" } }
+        },
+        {
+          "required": ["observed"],
+          "properties": { "observed": { "$ref": "#/$defs/entry" } }
+        }
+      ]
+    }
+  }
+}

@@ -511,6 +511,8 @@ Failing any one MUST NOT produce PASS. The result is UNKNOWN with the named reas
 
 A conformant report carries the fields required by `SPEC.md` §6.9 and `SPEC.md` §11, instantiated as follows:
 
+The machine-readable structural contract is [src/apriv/apriv-report-0.1.schema.json](../src/apriv/apriv-report-0.1.schema.json), distributed as `apriv` package data and loaded by `src/apriv/report_schema.py` through `importlib.resources`. The schema covers the top-level and nested field sets, required fields, types, enums, discrepancy and coverage record slots, and the comparison and result combinations in this section and §11.1. The validator additionally enforces the §11.2 reason ordering and `result_reason` first-element rules and the cross-field reason relationships that JSON Schema cannot express, including the §10.3.4 classification rule that a completed comparison with discrepancies and no T-class reasons is DRIFT. `evidence.baseline.manifest` is constrained to an object or `null`, and `evidence.observed.manifest` to an object when observed evidence exists; their internals, `evidence.baseline.record` internals, and embedded Manifest/Baseline Record contents are not revalidated by this schema. The complete `evidence` object contract and `evidence.policy_instance` field contract remain open, so their inner fields stay unconstrained. This schema is a report-format contract only; it does not establish trusted verdict preconditions or implement a conformance runner.
+
 ```json
 {
   "report_schema": "apriv-report/0.1",
