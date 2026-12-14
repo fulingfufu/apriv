@@ -105,7 +105,7 @@ Its choices are deliberately strict, because the alternative — a permissive de
 - `min_control_level: C2` and `min_isolation_level: I1` mean a self-reported result or a shared privilege domain cannot reach PASS.
 - `allow_unsigned_baseline: false` and `require_protected_integrity_reference: true` require the expected `root_hash` to be protected. This covers the state projection only; capture and provenance metadata outside that projection are a known limitation and MUST NOT be described as protected by `root_hash` alone (`MANIFEST.md` §4.2 and §8). A declared arrangement, or a value typed on a command line, does not satisfy the requirement (`MANIFEST.md` §8.1).
 - `require_quiescent: true` requires a substantiated quiescence claim. A declaration alone, or per-object stability checks during capture, do not satisfy it (`MANIFEST.md` §10.4 item 8).
-- Any coverage gap blocks PASS. No field in this schema can waive it: a `MATCH` with gaps is UNKNOWN, and a `DIFFERENCES` with gaps is DRIFT with the gaps disclosed (`MANIFEST.md` §10.3 and §10.3.4). The `max_coverage_gaps` field is fixed at the integer `0` in this version: it preserves the schema shape and does not act as a tolerance.
+- Any coverage gap blocks PASS. After the trust gate permits a verdict, `MATCH` with gaps is `UNKNOWN` and `DIFFERENCES` with gaps is `DRIFT` with the gaps disclosed. A completed comparison with T-class reasons yields diagnostic `UNKNOWN` (`MANIFEST.md` §10.3 and §10.3.4). The `max_coverage_gaps` field is fixed at the integer `0` in this version: it preserves the schema shape and does not act as a tolerance.
 - `allow_self_authored_pass: false` means a policy written by the evaluated party produces UNKNOWN for assurance purposes.
 
 A stricter policy is permitted and is the normal way to raise assurance. A looser policy is permitted only if every relaxation is named in the report; a report that does not name it is non-conformant.
@@ -136,7 +136,7 @@ The following table is the binding mapping.
 | `hash_algorithms` does not include the manifest's algorithm | comparison prohibited | V | `UNKNOWN`, reason `hash_algorithm` |
 | `allow_metadata_shortcut: false` and a shortcut was used | PASS prohibited | P | `UNKNOWN`, reason `metadata_shortcut` |
 
-The Class column follows `MANIFEST.md` §10.3.2 and decides what the reason blocks: V blocks the comparison, T blocks a trusted verdict, P blocks PASS only. A reason is recorded whenever its condition applies, independently of the others (`MANIFEST.md` §10.3.3). This table defines no ordering of its own: token order is defined only in `MANIFEST.md` §11.2, and the row order here MUST NOT be read as precedence.
+The Class column follows `MANIFEST.md` §10.3.2 and decides what the reason blocks: V blocks the comparison, T blocks a trusted verdict, P blocks PASS only. A reason is recorded whenever its condition applies, independently of the others (`MANIFEST.md` §10.3.3). Apply the Result column through the decision order in `MANIFEST.md` §10.3.4. P reasons leave an otherwise supported DRIFT intact. This table defines no ordering of its own: token order is defined only in `MANIFEST.md` §11.2, and the row order here MUST NOT be read as precedence.
 
 `invalid_policy` is T-class, not P-class: it blocks DRIFT as well as PASS, because the set of required dimensions is unknown while the instance is invalid.
 

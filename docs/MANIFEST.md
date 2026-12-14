@@ -1,7 +1,7 @@
 # APRIV Manifest — Workspace File-System Domain Profile
 
 **Version:** 0.1.0 (Draft)
-**Implementation status:** The Windows/NTFS CLI implements baseline capture and diagnostic comparison using the stored scope. Full conformance remains an evaluation target. [Implementation progress](PROGRESS.md)
+**Implementation status:** The Windows/NTFS CLI captures baselines and uses the stored scope for verification. It reports `UNKNOWN / NOT_PERFORMED` when a V reason blocks the join, and diagnostic `UNKNOWN` after a completed join. Trusted verdicts and full conformance remain implementation and evaluation targets. [Implementation progress](PROGRESS.md)
 **Companion to:** `docs/SPEC.md` §11.2 and §14.3, `docs/POLICY.md`
 
 > Normative documents in this project are published in English. `SPEC.zh-CN.md` is a translation of the specification only; this profile has no translation and English governs.
@@ -350,7 +350,7 @@ Each failed condition contributes its reason. A V reason blocks the join and yie
 
 | Condition | Reason | Class |
 |---|---|---|
-| `schema` or `domain` differs | `schema_mismatch` | V |
+| Candidate `schema` or `domain` declarations differ, or the saved baseline declares an incompatible profile in the separate adapter precheck (§10.3.3) | `schema_mismatch` | V |
 | `hash_alg` differs or is not `sha256` | `hash_algorithm` | V |
 | `scope_hash` differs | `scope_mismatch` | V |
 | `root_id` differs | `root_mismatch` | V |
@@ -462,9 +462,11 @@ Every reason token belongs to exactly one class. The class decides what the reas
 
 Reason collection is independent of the verdict and happens exactly once. Every precondition in §10.1, every condition of §10.4, and every relevant policy field is evaluated against the inputs at this step, and every condition that fails contributes its token to `result_reasons`, whatever its class. The **applicability** of each §10.4 condition is decided here; step 6 only consumes that decision and MUST NOT re-evaluate a condition or add a reason.
 
-Use the available header declarations to check profile and algorithm compatibility. When baseline validation prevents capture, the adapter contributes only its expected `schema` and `domain` to the header compatibility check. A missing or invalid `schema` or `domain` is a structural failure. With both supported declarations, apply full manifest validation and check the scope independently. With one supported declaration and the other missing or invalid, only the locally usable `root_id`, `case`, `normalize` and paths may inform body diagnostics. Full scope hashing requires both supported declarations. An explicit unsupported `schema` or `domain` limits checks on that candidate to compatibility of available header declarations and the presence and type of `schema` and `domain`. If both candidates declare the same unsupported schema or domain, that declaration contributes `invalid_manifest`.
+Use the available header declarations to check profile and algorithm compatibility. The two-candidate profile check compares declarations from both candidates. When baseline validation prevents capture, a separate precheck compares the baseline's available declarations with the adapter's expected `schema` and `domain`. The report identifies any `schema_mismatch` in this branch as adapter incompatibility and leaves the observed evidence unavailable. A missing input on an operational-error path (§2.4 and §10) produces no verification report.
 
-A T-class reason decides that the result cannot be a trusted PASS or DRIFT; it does not suppress an independently applicable P-class reason, and no reason is added that did not apply to the inputs.
+A missing or invalid `schema` or `domain` field in a supplied candidate is a structural failure. With both supported declarations, apply full manifest validation and check the scope independently. With one supported declaration and the other missing or invalid, only the locally usable `root_id`, `case`, `normalize` and paths may inform body diagnostics. Full scope hashing requires both supported declarations. An explicit unsupported `schema` or `domain` limits checks on that candidate to compatibility of available header declarations and the presence and type of `schema` and `domain`. If both candidates declare the same unsupported schema or domain, that declaration contributes `invalid_manifest`.
+
+Reason collection retains independently applicable T and P findings even when a V reason stops the join. T reasons record requirements for a trusted verdict. P reasons record requirements for PASS, including when available evidence fails to substantiate an applicable claim. The V reasons alone explain why the join did not run.
 
 Tokens are deduplicated: a token appears at most once in `result_reasons`, and `baseline_dimension:<name>` is one token per distinct `<name>`. Each failing condition contributes exactly one token. Distinct conditions contribute their own tokens even when they share a root cause: an unsubstantiated quiescence fails both the `quiescence` requirement and the `capture_context` dimension, and an expected reference that is not established as protected fails both `integrity_reference` and `unsigned_baseline`. Two tokens for one condition are forbidden (§9.2); two tokens for two conditions are expected.
 
@@ -580,6 +582,7 @@ When available, `baseline.record_digest` carries the digest defined in §6.6 in 
 ### 11.1 Comparison and Verdict Fields
 
 - `comparison` (§10.3.1) records whether the join ran and what it produced. It is independent of `result`.
+- For `NOT_PERFORMED`, `limitations` identifies the V reasons that stopped the join and explains the scope of the retained T and P reasons. `scope.coverage_note` states that join coverage was unevaluated. In the local report, `invariant_set.applied` identifies the comparison basis selected by the policy. `comparison.performed` indicates whether the join evaluated entries under that basis.
 - `result` is the verdict: PASS, DRIFT or UNKNOWN.
 - `discrepancies` holds difference records only (the first table of §10.2). A `COVERAGE_GAP` record never appears here. Each record is an object `{ "p", "kind", "baseline", "observed" }`: for `REMOVED_SINCE_BASELINE` the `observed` side is `null`, for `RESIDUAL` the `baseline` side is `null`, and otherwise both sides carry the entry. The absent side is never omitted, never `{}`, and never a fabricated entry.
 - `coverage_gaps` holds `COVERAGE_GAP` records only, in the same `{ "p", "kind", "baseline", "observed" }` shape. A coverage record may also have one side `null`: for example a baseline entry that carries `obs` and is absent from the observed manifest produces both `REMOVED_SINCE_BASELINE` and a `COVERAGE_GAP` whose `observed` side is `null`. Its presence always blocks PASS and never blocks DRIFT (§10.3, rows 3 and 4); it is not counted against any threshold.

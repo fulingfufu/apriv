@@ -165,7 +165,7 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 ## 测试与 CI
 
-安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。Windows CI 在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。公开运行页可查看任务状态及产物列表，详细日志与产物下载需要登录 GitHub。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。在其他平台上，pytest 跳过 Windows 适配器用例并运行 Manifest 比较等可移植测试。Windows CI 在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。公开运行页可查看任务状态及产物列表，详细日志与产物下载需要登录 GitHub。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
 ## 许可证
 

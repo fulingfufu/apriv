@@ -13,6 +13,8 @@ import pytest
 import apriv.fs_adapter as fs
 from apriv.models import CaptureError
 
+pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires the Windows NTFS adapter")
+
 _DELETE = 0x00010000
 _FILE_WRITE_DATA = 0x00000002
 _SHARE_ALL = 0x7
@@ -61,8 +63,7 @@ def _make_junction(link: Path, target: Path) -> None:
         capture_output=True,
         text=True,
     )
-    if completed.returncode != 0:
-        pytest.skip(f"Windows junction creation is unavailable: {completed.stdout}{completed.stderr}")
+    assert completed.returncode == 0, f"mklink failed ({completed.returncode}): {completed.stdout}{completed.stderr}"
 
 
 def _mount_point_payload(target: Path) -> bytes:
@@ -305,57 +306,63 @@ def test_file_change_during_hash_is_a_coverage_gap(tmp_path: Path, monkeypatch: 
 
 
 def test_windows_exclusive_file_lock_is_not_silently_ignored(tmp_path: Path) -> None:
-    if os.name != "nt":
-        pytest.skip("Windows file-lock behavior")
     child = tmp_path / "locked.bin"
     child.write_bytes(b"locked")
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    create_file = kernel32.CreateFileW
-    create_file.argtypes = [
-        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
-        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
-    ]
-    create_file.restype = ctypes.c_void_p
-    handle = create_file(str(child), 0x80000000, 0, None, 3, 0x80, None)
-    invalid = ctypes.c_void_p(-1).value
-    if handle == invalid:
-        pytest.skip(f"CreateFileW failed: {ctypes.get_last_error()}")
+    handle, error = _open_handle(child, 0x80000000, share=0, flags=0x80)
+    assert handle is not None, f"cannot acquire the test lock (WinError {error})"
     try:
         result = _capture_root(tmp_path)
     finally:
-        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        _close_handle(handle)
     entry = result.manifest["entries"][0]
     assert entry["obs"] == "denied"
     assert "h" not in entry
     assert result.issues[0].kind == "denied"
 
 
+def _make_symlink(target: str, link: Path) -> None:
+    try:
+        os.symlink(target, link)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:  # ERROR_PRIVILEGE_NOT_HELD
+            pytest.skip(f"Windows symlink creation requires a privilege this session lacks: {exc}")
+        raise
+
+
+@pytest.mark.parametrize("winerror", [1314, 3, 5])
+def test_symlink_setup_only_skips_missing_privilege(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int,
+) -> None:
+    error = ctypes.WinError(winerror)
+
+    def fail(*args: object) -> None:
+        raise error
+
+    monkeypatch.setattr(os, "symlink", fail)
+    if winerror == 1314:
+        with pytest.raises(pytest.skip.Exception, match=r"WinError 1314"):
+            _make_symlink("target.txt", tmp_path / "link")
+    else:
+        with pytest.raises(OSError) as caught:
+            _make_symlink("target.txt", tmp_path / "link")
+        assert caught.value is error
+
+
 def test_symlink_and_dangling_link_targets_when_permitted(tmp_path: Path) -> None:
     (tmp_path / "target.txt").write_bytes(b"target")
-    try:
-        os.symlink("target.txt", tmp_path / "link")
-        os.symlink("missing.txt", tmp_path / "dangling")
-    except (OSError, NotImplementedError) as exc:
-        pytest.skip(f"Windows symlink creation is unavailable: {exc}")
+    _make_symlink("target.txt", tmp_path / "link")
+    _make_symlink("missing.txt", tmp_path / "dangling")
     result = _capture_root(tmp_path)
     links = {entry["p"]: entry["lt"] for entry in result.manifest["entries"] if entry["t"] == "l"}
     assert links == {"dangling": "missing.txt", "link": "target.txt"}
 
 
 def test_windows_junction_is_unsupported_and_not_followed(tmp_path: Path) -> None:
-    if os.name != "nt":
-        pytest.skip("Windows junction behavior")
     target = tmp_path / "target"
     target.mkdir()
     (target / "inside.txt").write_bytes(b"inside")
     junction = tmp_path / "junction"
-    completed = subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(junction), str(target)],
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        pytest.skip(f"Windows junction creation is unavailable: {completed.stdout}{completed.stderr}")
+    _make_junction(junction, target)
     result = _capture_root(tmp_path)
     entries = {entry["p"]: entry for entry in result.manifest["entries"]}
     assert entries["junction"]["t"] == "o"
@@ -500,8 +507,7 @@ def test_preexisting_delete_handle_prevents_capture(tmp_path: Path) -> None:
     """B7: an existing DELETE holder makes the pin impossible -> fail closed."""
     (tmp_path / "a.txt").write_bytes(b"a")
     handle, error = _open_handle(tmp_path, _DELETE)
-    if handle is None:
-        pytest.skip(f"cannot hold a DELETE handle: winerror={error}")
+    assert handle is not None, f"cannot hold the test DELETE handle (WinError {error})"
     try:
         with pytest.raises(CaptureError, match=r"cannot be pinned|winerror=32"):
             _capture_root(tmp_path)
@@ -716,8 +722,6 @@ def test_context_releases_handles_on_normal_and_error_paths(tmp_path: Path) -> N
 
 def test_reparse_point_set_while_pinned_is_detected(tmp_path: Path) -> None:
     """P1-1: a junction set on a pinned empty root is detected and the capture fails closed."""
-    if os.name != "nt":
-        pytest.skip("Windows reparse point behaviour")
     root = tmp_path / "ws"
     root.mkdir()  # FSCTL_SET_REPARSE_POINT refuses non-empty directories (winerror 145)
     outside = tmp_path / "outside"
@@ -727,8 +731,7 @@ def test_reparse_point_set_while_pinned_is_detected(tmp_path: Path) -> None:
     context = fs.open_root_context(root)
     try:
         ok, error = _set_junction(root, outside)
-        if not ok:
-            pytest.skip(f"cannot set a junction on a pinned empty directory: winerror={error}")
+        assert ok, f"cannot set a junction on the pinned test directory (WinError {error})"
         # The pin did not stop the conversion, and the path scan now follows the target.
         assert [entry.name for entry in os.scandir(context.scan_path)] == ["outside.txt"]
         with pytest.raises(CaptureError, match="reparse point"):
@@ -788,8 +791,6 @@ def test_volume_gate_rejects_a_non_ntfs_root(tmp_path: Path, monkeypatch: pytest
 
 
 def test_volume_gate_reads_the_pinned_root_handle(tmp_path: Path) -> None:
-    if os.name != "nt":
-        pytest.skip("Windows volume information")
     with fs.open_root_context(tmp_path) as context:
         assert fs._volume_filesystem(context._handles[-1], "test").upper() == "NTFS"
 
@@ -1002,8 +1003,6 @@ def test_reparse_data_is_read_from_the_opened_handle(tmp_path: Path) -> None:
     A real symlink cannot be created here (1314), so this does not test link
     target decoding; it shows the handle-based read path itself works.
     """
-    if os.name != "nt":
-        pytest.skip("Windows reparse point behaviour")
     target = tmp_path / "target"
     target.mkdir()
     junction = tmp_path / "jnk"
@@ -1023,8 +1022,6 @@ def test_reparse_point_set_on_an_enumerated_directory_is_detected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A junction set on a child directory mid-scan fails the capture closed."""
-    if os.name != "nt":
-        pytest.skip("Windows reparse point behaviour")
     sub = tmp_path / "sub"  # SET_REPARSE_POINT requires a physically empty directory
     sub.mkdir()
     outside = tmp_path / "outside"
@@ -1036,8 +1033,7 @@ def test_reparse_point_set_on_an_enumerated_directory_is_detected(
         records = original(handle, label)
         if _same_location(label, sub):
             ok, error = _set_junction(sub, outside)
-            if not ok:
-                pytest.skip(f"cannot set a junction on an enumerated directory: winerror={error}")
+            assert ok, f"cannot set a junction on the enumerated test directory (WinError {error})"
         return records
 
     monkeypatch.setattr(fs, "_enumerate_directory", convert)

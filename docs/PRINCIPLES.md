@@ -34,11 +34,11 @@ capture → compare → classify → report
 
 首个 Windows/NTFS 普通文件 fixture 已满足上述判据。改写前后文件大小相同，完成比较后得到 `DIFFERENCES` 和诊断性 `UNKNOWN`。 [实现进度与验证记录](PROGRESS.md)
 
-**默认 Policy 的判定边界**
+**当前判定边界**
 
-`MANIFEST` §8.1 明文规定 0.1.0 **不得**把 `integrity` 记为 `established`，而默认 Policy `apriv-default`（版本 `0.1.0`）要求受保护完整性引用。因此在**默认策略**下，MVP 跑通后的诚实结果是 `UNKNOWN`（原因含 `integrity_reference` / `unsigned_baseline` / `baseline_dimension:*`）。
+当前 CLI 只应用内置 `apriv-default`（`0.1.0`）。`MANIFEST` §8.1 禁止在 0.1.0 将 `integrity` 记为 `established`，默认 Policy 则要求完整性和受保护引用。T 类原因（包括 `integrity_reference`、`unsigned_baseline`、`baseline_dimension:*`）阻断可信 `PASS` 和 `DRIFT`。当前分类器只产出 `UNKNOWN`。join 完成后的 `MATCH` / `DIFFERENCES` 均为诊断结果。
 
-当前 CLI 只应用内置默认 Policy。今后若使用宽松 Policy 验证 `PASS` 路径，须按 `POLICY.md` §4 显式引用该实例，并在报告 `limitations` 中说明各项放宽。
+自定义 Policy 加载与校验、可信判定均属能力缺口。今后若实现宽松 Policy 的路径，仍须遵守证据、覆盖与信任边界要求，按 `POLICY.md` §4 显式引用该实例，并在报告 `limitations` 中说明各项放宽。
 
 **禁止**：为凑出 PASS 而修改默认策略、伪造锚点、或把 `UNKNOWN` 表述为"已验证通过"。
 
@@ -79,6 +79,7 @@ capture → compare → classify → report
 | `docs/reviews/FIRST_FIXTURE_REVIEW.md` | 首个真实诊断闭环的独立审查、实测证据与范围 | 保留原结论，以注明日期的后续说明记录变化 |
 | `docs/reviews/CI_IMPLEMENTATION_REPORT.md` | CI 配置、本地验证与 GitHub Actions 证据 | 随可核验记录更新 |
 | `docs/reviews/DOC_REPAIR_*.md` | 文档修复及一致性检查记录 | 按任务留档；提交并验收后移入外部档案 |
+| `docs/reviews/TARGETED_FIX_*.md` | 定向核查、修复和本机复测记录 | 按任务留档 |
 | 项目外部档案 `F:\APRIV-archive`（`stage1\` 下的独立审查原文、历史交接、各轮修复记录） | 历史审查、实验原始证据与决策记录，**不是仓库内容** | 只读引用；需要原文时到档案查，不上移回仓库 |
 | `research/windows/PROGRESS.md` | 并行 Windows 研究线自有进度 | **本项目不得修改** |
 | `F:\APRIV\` 根下的统一稿 v1.0.1、其 Kimi 审查、阶段 1 只读核查报告 | 阶段 1 待裁定材料（**不在仓库内**） | 阶段 1 验收后移入外部档案 |

@@ -11,6 +11,8 @@ import apriv.baseline as baseline
 from apriv.baseline import create_baseline, load_baseline
 from apriv.models import BaselineStoreError, CaptureError
 
+pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires the Windows NTFS adapter")
+
 
 def _options(root: Path, store: Path, **changes) -> dict:
     value = {
@@ -39,8 +41,7 @@ def _make_junction(link: Path, target: Path) -> None:
         capture_output=True,
         text=True,
     )
-    if completed.returncode != 0:
-        pytest.skip(f"Windows junction creation is unavailable: {completed.stdout}{completed.stderr}")
+    assert completed.returncode == 0, f"mklink failed ({completed.returncode}): {completed.stdout}{completed.stderr}"
 
 
 def _snapshot(root: Path) -> dict[str, tuple]:

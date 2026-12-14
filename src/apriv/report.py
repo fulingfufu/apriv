@@ -9,7 +9,7 @@ from . import __version__
 from .baseline import BaselineCandidate
 from .canonical import canonical_bytes, sha256_prefixed
 from .classify import Classification
-from .compare import Comparison, ManifestCheck
+from .compare import V_REASON_ORDER, Comparison, ManifestCheck
 from .fs_adapter import utc_timestamp
 from .models import CaptureResult
 
@@ -49,7 +49,7 @@ def build_report(
     else:
         scope = {}
         scope_note = "No valid scope is available for this report."
-    coverage_note = "No observed manifest was produced. Comparison coverage is unavailable."
+    coverage_note = "No observed manifest was produced."
     observed_evidence = None
     if observation is not None:
         coverage_note = f"The observation counted {observation.ignored_path_count} ignored paths."
@@ -63,20 +63,27 @@ def build_report(
     if scope_note is not None:
         coverage_note += f" {scope_note}"
 
-    comparison_note = (
-        "The comparison records differences between captured entries. The baseline trust blockers "
-        "in result_reasons prevent a trusted recovery verdict."
-        if comparison is not None else
-        "Comparison preconditions prevented the join. Coverage and differences were not evaluated."
-    )
+    if comparison is None:
+        coverage_note += " Join coverage was not evaluated."
+        v_reasons = [reason for reason in classification.reasons if reason in V_REASON_ORDER]
+        comparison_note = (
+            f"Comparison was blocked by V-class reasons ({', '.join(v_reasons)}). "
+            "Differences and invariant satisfaction were not evaluated. "
+            "T-class reasons describe unmet trust requirements. "
+            "P-class reasons describe unmet requirements for PASS only."
+        )
+    else:
+        comparison_note = (
+            "The join evaluated captured entries. T-class reasons in result_reasons prevent a trusted recovery verdict."
+        )
     limitations = list(dict.fromkeys([
         *(record["limitations"] if saved.record_error is None else ()),
         *(observation.limitations if observation is not None else ()),
         "Alternate data streams and hard links are not probed per object.",
         "No protected expected digest was supplied for the saved baseline. "
         "Read-back validation checks the stored artifacts for internal consistency only.",
-        "Selection identifies the reference for comparison. The declared provider and recovery point "
-        "have not been independently accepted.",
+        "Selection identifies the reference for comparison. Baseline provenance and relevance "
+        "are not independently established.",
         "Verification uses the local clock. Time-source boundaries, timing and whole-workspace "
         "quiescence are unsubstantiated.",
         "Control and isolation are unsubstantiated. Storage write paths and shared failure domains are unknown.",
@@ -97,6 +104,10 @@ def build_report(
             limitations.append(f"{label} validation failed: {error}")
     if observation is None:
         limitations.append("The workspace was not captured because the saved baseline could not be validated.")
+        if "schema_mismatch" in classification.reasons:
+            limitations.append(
+                "The saved baseline declares a schema or domain incompatible with the adapter's expected profile."
+            )
 
     return {
         "report_schema": "apriv-report/0.1",

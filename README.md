@@ -165,7 +165,7 @@ Absent by design, outside the current scope (do not read these as pending work):
 
 ## Tests and CI
 
-From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Windows CI runs the same suite on `windows-2025` with Python 3.11 x64 and retains JUnit XML. The public run page shows the job status and artifact listing. GitHub requires sign-in for detailed logs and artifact downloads. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Capture and verification fixtures require Windows and a local NTFS test temporary directory. On other platforms pytest skips the Windows adapter tests and runs portable tests such as Manifest comparison. Windows CI runs the same suite on `windows-2025` with Python 3.11 x64 and retains JUnit XML. The public run page shows the job status and artifact listing. GitHub requires sign-in for detailed logs and artifact downloads. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
 ## License
 

@@ -233,6 +233,16 @@ def _assert_v_report(exit_code: int, stdout: str | bytes, stderr: str | bytes, r
     assert report["discrepancies"] == []
     assert report["coverage_gaps"] == []
     assert report["diagnostic_only"] is False
+    assert report["invariant_set"] == {"applied": "domain_default", "explicit": False}
+    assert "Join coverage was not evaluated." in report["scope"]["coverage_note"]
+    note, = [note for note in report["limitations"] if note.startswith("Comparison was blocked")]
+    assert note == (
+        f"Comparison was blocked by V-class reasons ({', '.join(reasons)}). "
+        "Differences and invariant satisfaction were not evaluated. "
+        "T-class reasons describe unmet trust requirements. "
+        "P-class reasons describe unmet requirements for PASS only."
+    )
+    assert "coverage_gap" not in report["result_reasons"]
     _assert_independence_declarations(report, invocation_component="apriv-cli")
     return report
 
@@ -469,6 +479,8 @@ def test_verify_readable_baseline_defect_yields_v_report(
     assert report["evidence"]["observed"] is None
     assert report["observed"] == UNAVAILABLE_MANIFEST_REFERENCE
     assert "No observed manifest was produced" in report["scope"]["coverage_note"]
+    adapter_profile_note = "The saved baseline declares a schema or domain incompatible with the adapter's expected profile."
+    assert (adapter_profile_note in report["limitations"]) == (defect in ("schema", "domain"))
 
     if defect in ("record_fields", "record_task_id", "record_integrity_arrangement"):
         assert reference["record_digest"] is None
@@ -560,6 +572,7 @@ def test_verify_comparison_preconditions_are_collected_before_join(
     assert report["evidence"]["observed"]["status"] == "observed"
     assert report["evidence"]["observed"]["manifest"] == observed
     assert report["evidence"]["observed"]["collection_issues"] == [issue.as_dict() for issue in issues]
+    assert not any("adapter's expected profile" in note for note in report["limitations"])
     if foreign:
         assert report["observed"] == UNAVAILABLE_MANIFEST_REFERENCE
     if foreign or defect == "root_and_invalid_scope":

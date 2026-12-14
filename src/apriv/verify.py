@@ -8,7 +8,9 @@ from typing import Any
 from . import __version__
 from .baseline import read_baseline_candidate, validate_baseline_binding
 from .classify import assess_default_policy, classify_default
-from .compare import comparison_blockers, inspect_manifest, join_manifests
+from .compare import (
+    baseline_precheck_blockers, comparison_blockers, inspect_manifest, join_manifests,
+)
 from .fs_adapter import capture_workspace, utc_timestamp
 from .models import BaselineStoreError, ComparisonError
 from .policy import default_policy
@@ -53,10 +55,11 @@ def verify_workspace(
             {"provider": "apriv-cli", "identity": identity, "policy_id": policy["policy_id"]},
         )
         observed = inspect_manifest(observation.manifest)
-
-    blockers = comparison_blockers(baseline, observed, policy["hash_algorithms"])
-    if record_error is not None:
-        blockers.add("invalid_manifest")
+        blockers = comparison_blockers(baseline, observed, policy["hash_algorithms"])
+    else:
+        blockers = baseline_precheck_blockers(baseline, policy["hash_algorithms"])
+        if record_error is not None:
+            blockers.add("invalid_manifest")
     assessment = assess_default_policy(policy, baseline_validated=baseline_validated)
     comparison = None
     if not blockers:

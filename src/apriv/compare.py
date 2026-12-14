@@ -22,6 +22,7 @@ V_REASON_ORDER = (
     "invalid_manifest", "schema_mismatch", "root_mismatch",
     "hash_algorithm", "scope_mismatch", "ambiguous",
 )
+_PROFILE_HEADERS = (("schema", MANIFEST_SCHEMA), ("domain", MANIFEST_DOMAIN))
 
 
 @dataclass(frozen=True)
@@ -111,47 +112,59 @@ def inspect_manifest(value: Any, *, parse_error: str | None = None) -> ManifestC
     )
 
 
-def comparison_blockers(
-    baseline: ManifestCheck, observed: ManifestCheck | None, policy_hashes: list[str],
-) -> set[str]:
-    """Collect preconditions from available candidates before joining entries."""
-    available = (baseline,) if observed is None else (baseline, observed)
+def _candidate_blockers(candidate: ManifestCheck, policy_hashes: list[str]) -> set[str]:
     reasons = set()
-    if any(side.error is not None for side in available):
+    if candidate.error is not None:
         reasons.add("invalid_manifest")
+    algorithm = candidate.declaration("hash_alg")
+    if algorithm is not None and (algorithm != MANIFEST_HASH_ALGORITHM or algorithm not in policy_hashes):
+        reasons.add("hash_algorithm")
+    if candidate.ambiguous:
+        reasons.add("ambiguous")
+    return reasons
 
-    for name, supported in (("schema", MANIFEST_SCHEMA), ("domain", MANIFEST_DOMAIN)):
+
+def baseline_precheck_blockers(baseline: ManifestCheck, policy_hashes: list[str]) -> set[str]:
+    """Collect reasons when saved baseline validation prevented capture (MANIFEST §10.3.3)."""
+    reasons = _candidate_blockers(baseline, policy_hashes)
+    for name, expected in _PROFILE_HEADERS:
+        declared = baseline.declaration(name)
+        if declared is not None and declared != expected:
+            reasons.add("schema_mismatch")
+    return reasons
+
+
+def comparison_blockers(
+    baseline: ManifestCheck | None, observed: ManifestCheck | None, policy_hashes: list[str],
+) -> set[str]:
+    """Collect the join preconditions for two supplied candidates."""
+    if baseline is None:
+        raise ComparisonError("comparison requires a baseline manifest candidate")
+    if observed is None:
+        raise ComparisonError("comparison requires an observed manifest candidate")
+    reasons = _candidate_blockers(baseline, policy_hashes) | _candidate_blockers(observed, policy_hashes)
+
+    for name, supported in _PROFILE_HEADERS:
         left = baseline.declaration(name)
-        # The CLI knows the adapter profile even when the baseline fails before capture.
-        right = supported if observed is None else observed.declaration(name)
+        right = observed.declaration(name)
         if left is not None and right is not None:
             if left != right:
                 reasons.add("schema_mismatch")
             elif left != supported:
                 reasons.add("invalid_manifest")
 
-    if any(
-        (algorithm := side.declaration("hash_alg")) is not None
-        and (algorithm != MANIFEST_HASH_ALGORITHM or algorithm not in policy_hashes)
-        for side in available
+    if (
+        baseline.root_id is not None
+        and observed.root_id is not None
+        and baseline.root_id != observed.root_id
     ):
-        reasons.add("hash_algorithm")
-
-    if observed is not None:
-        if (
-            baseline.root_id is not None
-            and observed.root_id is not None
-            and baseline.root_id != observed.root_id
-        ):
-            reasons.add("root_mismatch")
-        if (
-            baseline.scope_digest is not None
-            and observed.scope_digest is not None
-            and baseline.scope_digest != observed.scope_digest
-        ):
-            reasons.add("scope_mismatch")
-    if any(side.ambiguous for side in available):
-        reasons.add("ambiguous")
+        reasons.add("root_mismatch")
+    if (
+        baseline.scope_digest is not None
+        and observed.scope_digest is not None
+        and baseline.scope_digest != observed.scope_digest
+    ):
+        reasons.add("scope_mismatch")
     return reasons
 
 

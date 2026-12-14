@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 from apriv.baseline import load_baseline
 from apriv.cli import main
+
+requires_windows = pytest.mark.skipif(sys.platform != "win32", reason="requires the Windows NTFS adapter")
 
 
 def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
@@ -28,6 +31,7 @@ def test_verify_requires_an_explicit_root_and_baseline(capsys: pytest.CaptureFix
     assert "--baseline" in output.err
 
 
+@requires_windows
 def test_capture_cli_returns_unique_field_and_saved_baseline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
@@ -47,6 +51,7 @@ def test_capture_cli_returns_unique_field_and_saved_baseline(tmp_path: Path, cap
     assert record["task_id"] == "task-cli"
 
 
+@requires_windows
 def test_capture_cli_failure_does_not_return_created(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     exit_code = main([
         "capture", "--root", str(tmp_path / "missing"), "--store", str(tmp_path / "store"),

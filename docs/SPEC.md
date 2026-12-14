@@ -3,7 +3,7 @@
 **Specification Version:** 0.1.0  
 **Document Status:** Draft  
 **Project Stage:** Early Implementation\
-**Implementation Status:** Windows/NTFS baseline capture and diagnostic `UNKNOWN` reports under the built-in default policy are available. [Implementation progress](PROGRESS.md)\
+**Implementation Status:** Windows/NTFS baseline capture and `UNKNOWN` verification reports under the built-in default policy are available. Trusted `PASS` and `DRIFT` remain implementation targets. [Implementation progress](PROGRESS.md)\
 **Current MVP scope:** `capture → compare → classify → report` for real fixtures; USN, VSS, signature anchors and external anchoring are not part of it. Development principles and scope: `docs/PRINCIPLES.md`.\
 **Normative Language:** English is normative; `SPEC.zh-CN.md` is a translation.  
 **Defined Terms:** Section 1.1  
@@ -573,7 +573,7 @@ The report format should include at least:
 
 Reports should distinguish evidence that confirms a discrepancy from evidence that is merely insufficient to draw a conclusion.
 
-When preconditions block comparison, the report must distinguish an observation that was not collected, a comparison that was not performed, unavailable reference values, and collected candidates that failed validation. Preserve the available candidate evidence and identify which reference values passed local validation. The workspace-fs field rules are defined in `MANIFEST.md` §11.6.
+When preconditions block comparison, the report must distinguish an observation that was not collected, a comparison that was not performed, unavailable reference values, and collected candidates that failed validation. Preserve the available candidate evidence and identify which reference values passed local validation. In the workspace-fs profile, the report identifies V-class join blockers, retains applicable T- and P-class reasons, and states which checks depend on the join and went unevaluated. The field rules are defined in `MANIFEST.md` §11.1 and §11.6.
 
 Evidence storage should be protected according to the declared threat model. Where feasible, reports should include cryptographic references that allow later integrity checks. A report's own hash or signature does not prove that the original observations were complete or correct.
 
