@@ -153,7 +153,9 @@ The project uses three evidence levels in [the progress record](docs/PROGRESS.md
 
 The 2026-12-14 historical replay depended on `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py` and snapshot directories outside the repository. The detailed table records those dependencies. GitHub Actions `Windows CI #1` remains an Unverifiable claim because the cloud log endpoint returned HTTP 403 and the JUnit endpoint returned HTTP 401.
 
-The 2026-12-15 Windows run after the portable-test split is Current reproducible. The portable module passed 3 tests, the targeted selection passed 77 with 1 skip, the related modules passed 198 with 1 skip, and the full suite passed 217 with 1 skip. The only skip was real symbolic-link creation returning `WinError 1314`.
+The 2026-12-15 F7 hardening run is Current reproducible. The full suite passed 318 tests with 1 skip, `tests/test_report_schema.py` passed 100, and the same full suite passed 318 with 1 skip in a non-editable installation. The only skip was real symbolic-link creation returning `WinError 1314`. The earlier 2026-12-15 portable-test split run (217 passed, 1 skipped) remains a historical record in the progress file.
+
+For commit `b95d9ab`, both [Windows CI #7](https://github.com/fulingfufu/apriv/actions/runs/49377730933) and [Ubuntu CI #1](https://github.com/fulingfufu/apriv/actions/runs/49377730973) completed with `success`; their run, job and artifact metadata is visible through the public API. Detailed logs return HTTP 403, so the CI test counts are not independently verified here.
 
 Implemented:
 
@@ -165,6 +167,7 @@ Implemented:
 - File content read and hashed on the same verified handle.
 - Counting of ignored subtrees through handle enumeration.
 - Diagnostic comparison and JSON reports under the built-in default policy.
+- Machine-readable `apriv-report/0.1` report schema, production self-validation of generated reports, and the `apriv validate-report` CLI.
 
 Trusted `PASS` and `DRIFT`, custom policy instances, and the full 0.1 conformance suite remain pending. ADS contents and hard-link identity are outside the profile, with category-level disclosures in the report. [Current limits](docs/PROGRESS.md)
 
@@ -179,9 +182,9 @@ Absent by design, outside the current scope (do not read these as pending work):
 
 From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Capture and verification fixtures require Windows and a local NTFS test temporary directory. The portable adapter checks are in `tests/test_fs_adapter_portable.py`. The latest local Windows hardening run passed 318 tests with 1 skip; the skip is real symlink creation returning `WinError 1314`.
 
-This repository has not rerun the suite on a non-Windows host locally in this round. An external review record reports a Linux run of 135 passed / 175 skipped / 0 failed; that count is an external record, not a local result from this round, and 175 Windows-specific tests were skipped. The Windows CI workflow is configured to run the same suite on `windows-2025` with Python 3.11 x64 and retain JUnit XML. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+This repository has not rerun the suite on a non-Windows host locally in this round. Ubuntu CI #1 for commit `b95d9ab` completed with `success`; detailed test counts are not available through the public API because log downloads return HTTP 403. The Windows CI workflow runs the same suite on `windows-2025` with Python 3.11 x64 and retains JUnit XML. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
-A new Ubuntu CI workflow is configured for `ubuntu-latest` with Python 3.11 x64: it runs `pip install ".[test]"`, the full pytest suite, and retains JUnit XML. Its GitHub run result has not been obtained and remains pending/unverified; no Ubuntu CI pass is claimed. [Ubuntu CI workflow](https://github.com/fulingfufu/apriv/actions/workflows/ubuntu-ci.yml)
+The Ubuntu CI workflow runs on `ubuntu-latest` with Python 3.11 x64, installs the test extra (`pip install ".[test]"`), runs the full pytest suite, and retains JUnit XML. For commit `b95d9ab`, Ubuntu CI #1 completed with `success`; detailed logs and test counts require GitHub sign-in. [Ubuntu CI run](https://github.com/fulingfufu/apriv/actions/runs/49377730973)
 
 GitHub requires sign-in for detailed logs and artifact downloads.
 

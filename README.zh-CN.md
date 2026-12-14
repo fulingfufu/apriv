@@ -153,7 +153,9 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 2026-12-14 的历史复跑依赖仓库外的 `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py` 及快照目录，详细表格记录了这些依赖。GitHub Actions `Windows CI #1` 保持为不可核验声明，因为云端日志接口返回 HTTP 403，JUnit 接口返回 HTTP 401。
 
-2026-12-15 在拆分可移植测试后的 Windows 实跑属于当前可复算。可移植模块 3 项通过，定向选择 77 项通过、1 项跳过，相关模块 198 项通过、1 项跳过，全量 217 项通过、1 项跳过。唯一跳过来自真实符号链接创建返回 `WinError 1314`。
+2026-12-15 F7 加固实跑属于当前可复算。全量 318 项通过、1 项跳过，`tests/test_report_schema.py` 100 项通过；非 editable 安装中全量同为 318 项通过、1 项跳过。唯一跳过来自真实符号链接创建返回 `WinError 1314`。更早的 2026-12-15 拆分可移植测试后的 217 项通过 / 1 项跳过记录留在进度文件中作为历史记录。
+
+提交 `b95d9ab` 的 [Windows CI #7](https://github.com/fulingfufu/apriv/actions/runs/49377730933) 与 [Ubuntu CI #1](https://github.com/fulingfufu/apriv/actions/runs/49377730973) 均为 `success`；公开 API 可见运行、步骤与产物元数据。详细日志返回 HTTP 403，因此 CI 的测试计数未在本次更新中独立复核。
 
 已实现：
 
@@ -165,6 +167,7 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - 在同一已验证句柄上读取文件内容并计算哈希。
 - 通过句柄枚举统计被忽略子树的数量。
 - 内置默认 Policy 下的诊断比较与 JSON 报告。
+- `apriv-report/0.1` 机器可读报告 schema、生成报告的生产路径自校验，以及 `apriv validate-report` CLI。
 
 可信 `PASS`、`DRIFT`、自定义 Policy 实例和全套 0.1 一致性验证仍待完成。ADS 内容和硬链接身份属于域外，报告按类别披露。 [当前限制](docs/PROGRESS.md)
 
@@ -179,9 +182,9 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。可移植的适配器检查位于 `tests/test_fs_adapter_portable.py`。本轮 Windows 本机加固实跑为 318 项通过、1 项跳过；跳过的是真实符号链接创建返回 `WinError 1314`。
 
-本轮未在本机非 Windows 主机复跑测试套件。已知外部审查记录中有一次 Linux 实跑为 135 项通过、175 项跳过、0 项失败；该数字属于外部记录，不是本轮本机结果，其中 175 项 Windows 专属用例被跳过。Windows CI 工作流配置为在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+本轮未在本机非 Windows 主机复跑测试套件。提交 `b95d9ab` 的 Ubuntu CI #1 为 `success`；由于日志下载返回 HTTP 403，公开 API 不提供测试计数。Windows CI 工作流在 `windows-2025` 和 Python 3.11 x64 上运行相同测试套件，并保留 JUnit XML。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
-新增 Ubuntu CI 工作流，配置为在 `ubuntu-latest` 和 Python 3.11 x64 上执行 `pip install ".[test]"`、全量 pytest，并保留 JUnit XML。尚未取得该 GitHub 工作流运行结果，状态为待运行/待核验，不声称 Ubuntu CI 已通过。 [Ubuntu CI 工作流](https://github.com/fulingfufu/apriv/actions/workflows/ubuntu-ci.yml)
+Ubuntu CI 工作流在 `ubuntu-latest` 和 Python 3.11 x64 上执行 `pip install ".[test]"`、全量 pytest，并保留 JUnit XML。提交 `b95d9ab` 的 Ubuntu CI #1 为 `success`；详细日志和测试计数需要登录 GitHub。 [Ubuntu CI 运行](https://github.com/fulingfufu/apriv/actions/runs/49377730973)
 
 GitHub 的详细日志与产物下载需要登录。
 

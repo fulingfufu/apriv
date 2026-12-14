@@ -1,35 +1,20 @@
 # APRIV 进度备忘（权威状态文件 · 产品主线）
 
-## 状态快照（生成时）
+## 状态基准（本次文档更新前）
 
-- 生成时间：`2026-12-15T03:46:37+08:00`（Asia/Shanghai，精确到秒）。
-- 生成时 HEAD：`01d1cd3649a9fdbf762ac89608730a9034ef82fa`（分支 `main`）。
-- 生成时 `git status --porcelain --untracked-files=all` 摘要（未提交工作树）：
-
-```text
- M README.md
- M README.zh-CN.md
- M docs/MANIFEST.md
- M docs/PROGRESS.md
- M docs/reviews/F7_REPORT_SCHEMA_2026-12-15.md
- M src/apriv/cli.py
- M src/apriv/report_schema.py
- M src/apriv/verify.py
- M tests/test_cli.py
- M tests/test_report_schema.py
- M tests/test_verify.py
-?? .github/workflows/ubuntu-ci.yml
-```
-
-本块是**生成时快照**，只描述生成时的树。提交后的状态以该快照作为历史记录，不用“以 git log -1 为准”之类的说法替代；下一轮再生成新的快照。
-
-最后更新于 2026-12-15。 [开发原则与 MVP 范围](PRINCIPLES.md)
+- 最后更新 / 生成时间：`2026-12-15T04:03:01+08:00`（Asia/Shanghai）。
+- 基准 HEAD：`b95d9ab9606ae3981c4605550a2a25f6681caf12`（短哈希 `b95d9ab`，分支 `main`；与本地 `origin/main` 同点）。
+- 基准工作树：`git status --porcelain --untracked-files=all` 无输出（clean）。
+- 本页是在 `b95d9ab` 已提交状态之上进行的文档修订；本次修订提交后的 HEAD 以 `git log -1` 为准。下一轮进度更新重新记录基准。
+- CI：`b95d9ab` 的 `Windows CI #7`（run `49377730933`）与 `Ubuntu CI #1`（run `49377730973`）均 completed / success。公开 API 可核对运行、步骤和产物元数据；详细日志返回 HTTP 403，测试计数与跳过原因未在本次更新中复核。
 
 本页验证记录使用以下证据等级：**当前可复算**表示按仓库内文档的命令和材料即可重跑；**历史存档**表示原始记录或副本可取得，但当前仓库不能独立复算；**不可核验声明**表示只有文字或元数据，原始日志或产物当前不可取得。文中的“模型/Agent 审查（独立于实现者）”表示执行者与实现者分离的模型或 Agent 审查角色。
 
+[开发原则与 MVP 范围](PRINCIPLES.md)
+
 ## 仓库与阶段
 
-- F7 报告 schema 与字段校验修改已提交在 `01d1cd3`；本轮 Qwen 审查后的加固修改、生成时 HEAD 与工作树清单见顶部“状态快照（生成时）”。F7 首轮开工时 `HEAD` 为 `03b743cdfd312227011bdce6eb5bf662e3fc33e4`（短哈希 `03b743c`）；`6573523` 是此前 V Gate 修复与文档修复的历史状态，`03b743c` 已提交证据与平台测试收口。F7 首轮开始前的状态见 [上一轮记录](reviews/EVIDENCE_PLATFORM_FIX_2026-12-15.md)。
+- F7 报告 schema 与字段校验在 `01d1cd3` 提交；Qwen 审查后的加固在 `b95d9ab` 提交，基准 HEAD 的工作树 clean（见顶部状态基准）。F7 首轮开工时 `HEAD` 为 `03b743cdfd312227011bdce6eb5bf662e3fc33e4`（短哈希 `03b743c`）；`6573523` 是此前 V Gate 修复与文档修复的历史状态，`03b743c` 已提交证据与平台测试收口。F7 首轮开始前的状态见 [上一轮记录](reviews/EVIDENCE_PLATFORM_FIX_2026-12-15.md)。
 - 产品主线处于 **0.1.0 早期 MVP 实现阶段**。首个普通文件诊断闭环已有针对 `bda5565` 的限定范围模型/Agent 审查（独立于实现者），该结论属于历史存档。当前修复版的模型/Agent 复评、正式用户验收及阶段推进仍待定。 [首个闭环审查](reviews/FIRST_FIXTURE_REVIEW.md)
 
 ## 当前实现
@@ -81,14 +66,14 @@ Kimi 的模型/Agent 审查（独立于实现者）对首轮 V Gate 工作树给
 | 2026-12-15 测试拆分后的 Agent 自测 | `tests/test_fs_adapter_portable.py` 为 3 通过。定向 77 通过 / 1 跳过 / 98 未选，相关模块 198 通过 / 1 跳过，全量 217 通过 / 1 跳过。唯一 SKIP 是真实符号链接创建 `WinError 1314` | 当前可复算 | 当前仓库的测试模块和命令可重跑，完整命令、收集差异与 JUnit 位置见 [本轮记录](reviews/EVIDENCE_PLATFORM_FIX_2026-12-15.md) |
 | 2026-12-15 F7 报告 schema 与字段校验 | `tests/test_report_schema.py` 92 通过；全量 309 通过 / 0 失败 / 1 跳过。唯一 SKIP 仍为真实符号链接创建 `WinError 1314`。真实 pipeline 的 V Gate、诊断 MATCH、诊断 DIFFERENCES 报告均通过 schema；合成合法 PASS / DRIFT 通过，非法 comparison、原因关系、类型和记录组合被拒绝；已覆盖已执行 DIFFERENCES 且无 T 类原因必须为 DRIFT（含 P 原因保留和 `coverage_gap` 场景）。非 editable 安装到独立临时虚拟环境后，从安装包读取 schema 并运行 `tests/test_report_schema.py` 得 92 通过，无 `FileNotFoundError` | 当前可复算 | 当前仓库的 schema、校验模块和测试可重跑；非 editable 安装命令与结果见 [F7 记录](reviews/F7_REPORT_SCHEMA_2026-12-15.md) |
 | 2026-12-15 F7 Qwen 审查后的加固 | Windows 11 x64 / NTFS，Python 3.11.9，pytest 9.2.0。`tests/test_report_schema.py` 100 通过；全量 318 通过 / 0 失败 / 1 跳过。唯一 SKIP 为真实符号链接创建 `WinError 1314`。生产路径自校验、`validate-report` CLI、未知 schema 关键字 fail-closed、`importlib.resources` 唯一读取机制均有回归。非 editable 安装到新临时虚拟环境后，schema 测试 100 通过，无 `FileNotFoundError` | 当前可复算 | 当前仓库命令和材料可重跑，命令与结果见 [F7 记录](reviews/F7_REPORT_SCHEMA_2026-12-15.md) 的“Qwen 审查后的加固”节 |
-| 2026-12-15 Linux / Ubuntu CI 状态 | 新增 `.github/workflows/ubuntu-ci.yml`（`ubuntu-latest`、Python 3.11 x64、`pip install ".[test]"`、全量 pytest、保留 JUnit XML）；尚未取得 GitHub 运行结果，状态为待运行/待核验。已知外部审查记录 Linux 实跑 135 passed / 175 skipped / 0 failed，来源为 Qwen 外部审查，本轮未在本机复跑，不作为本机或新 Ubuntu CI 的通过证据 | 历史存档（外部记录） | 外部审查结果非本轮本机复跑；工作流配置在当前仓库可见，CI 运行后另记 |
+| 2026-12-15 CI（Windows CI #7 / Ubuntu CI #1，`b95d9ab`） | 两个 workflow run 均 completed / success；Windows artifact `apriv-pytest-windows` 与 Ubuntu artifact `apriv-pytest-ubuntu` 存在。公开 API 只能核对运行、步骤与产物元数据；详细日志返回 HTTP 403，测试计数、跳过原因与解释器实际补丁版本未在本次更新中复核。更早的 Qwen 外部 Linux 记录 135 / 175 / 0 是加固前的外部记录，保留为历史 | 不可核验声明（详细测试结果）；运行元数据可由公开 API 复核 | [Windows CI #7](https://github.com/fulingfufu/apriv/actions/runs/49377730933) · [Ubuntu CI #1](https://github.com/fulingfufu/apriv/actions/runs/49377730973) |
 
 [GitHub Actions 运行记录](https://github.com/fulingfufu/apriv/actions/runs/49111621514) · [CI 实施与本地日志](reviews/CI_IMPLEMENTATION_REPORT.md)
 
 ## 已知限制与待核验事项
 
 - 自定义 Policy 加载与校验、可信 `PASS` / `DRIFT` 和通用分类验收矩阵仍待实现。可信判定依赖可复核的基线保护与所需可信维度，PASS 还需完整覆盖及适用的独立性、静止性证据。`MANIFEST.md` §8.1 将可核验的持续保护机制列为后续设计。 [判定路径与待裁定项](reviews/TARGETED_FIX_2026-12-14.md)
-- **F7** `apriv-report/0.1` 的结构 schema 和校验入口已实现：`src/apriv/apriv-report-0.1.schema.json` 作为包数据随安装包分发，`src/apriv/report_schema.py` 仅通过 `importlib.resources` 读取并通过 `setuptools.package-data` 打包，覆盖 `MANIFEST.md` §11 的字段、必填项、枚举、差异/覆盖记录槽位、comparison 组合、PASS/UNKNOWN/DRIFT 原因关系、§11.2 顺序和已执行 comparison 的分类规则。生产路径 `verify_workspace` 在返回前自校验并按操作错误失败关闭；`apriv validate-report` 提供第三方 CLI 校验入口（退出码 0/1/2，stdout 字段 `valid`/`errors`）。schema 关键字采用显式白名单，未知关键字（如 `contains`、`dependentRequired`）加载或校验前 fail-closed。`evidence.baseline.manifest` 为对象或 `null`，`evidence.observed.manifest` 为对象；`evidence.baseline.record` 保持对象约束，`evidence.policy_instance` 仍完全开放。Ubuntu CI 已配置但运行结果待核验。语义边界仍包括：可信 PASS/DRIFT 的完整前置条件与策略深层一致性、嵌入 Manifest/Baseline Record 的完整内部校验、完整 `evidence` 对象及 `evidence.policy_instance` 的字段契约待规范裁定、`metadata_shortcut` 内层类型只做宽松结构约束。校验模块实现 schema 使用的最小 JSON Schema 子集，未引入 `jsonschema` 依赖。当前 CLI 仍只产出诊断 `UNKNOWN`，schema 已接受合法 PASS/DRIFT 结构样本，未实现完整 conformance。
+- **F7** `apriv-report/0.1` 的结构 schema 和校验入口已实现：`src/apriv/apriv-report-0.1.schema.json` 作为包数据随安装包分发，`src/apriv/report_schema.py` 仅通过 `importlib.resources` 读取并通过 `setuptools.package-data` 打包，覆盖 `MANIFEST.md` §11 的字段、必填项、枚举、差异/覆盖记录槽位、comparison 组合、PASS/UNKNOWN/DRIFT 原因关系、§11.2 顺序和已执行 comparison 的分类规则。生产路径 `verify_workspace` 在返回前自校验并按操作错误失败关闭；`apriv validate-report` 提供第三方 CLI 校验入口（退出码 0/1/2，stdout 字段 `valid`/`errors`）。schema 关键字采用显式白名单，未知关键字（如 `contains`、`dependentRequired`）加载或校验前 fail-closed。`evidence.baseline.manifest` 为对象或 `null`，`evidence.observed.manifest` 为对象；`evidence.baseline.record` 保持对象约束，`evidence.policy_instance` 仍完全开放。`b95d9ab` 的 Windows CI #7 与 Ubuntu CI #1 均 completed / success（详细测试结果需登录核验）。语义边界仍包括：可信 PASS/DRIFT 的完整前置条件与策略深层一致性、嵌入 Manifest/Baseline Record 的完整内部校验、完整 `evidence` 对象及 `evidence.policy_instance` 的字段契约待规范裁定、`metadata_shortcut` 内层类型只做宽松结构约束。校验模块实现 schema 使用的最小 JSON Schema 子集，未引入 `jsonschema` 依赖。当前 CLI 仍只产出诊断 `UNKNOWN`，schema 已接受合法 PASS/DRIFT 结构样本，未实现完整 conformance。
 - **F8** `scope_mismatch` 和 `root_mismatch` 只有双 Manifest 向量的证据。普通 CLI 复用基线 scope，当前没有 scope 覆盖的 CLI 接口。0.1.0 允许这一接口边界。 [MANIFEST §4.1](MANIFEST.md#41-scope-fields)
 - 末文件删除导致空观测时，`expect_empty_root=false` 的现有 scope 会使采集失败。可保留的重解析点打开失败以 `t=o` 加 `obs` 记录，打开后目标读取或校验失败仍可终止采集。真实符号链接闭环的本机验证受权限限制。ADS 内容与硬链接身份按类别披露为域外，采集器没有逐对象探测。 [MANIFEST §1.3](MANIFEST.md#13-symlink-policy)
 - 采集通过前后元数据检查检测部分并发变化。工作区快照一致性和基线存储写边界仍待验证。已有 `empty-tree` 和 `empty-file` 两份哈希向量，其余 fixture 的期望根哈希和完整 conformance runner 待补。 [MANIFEST §12](MANIFEST.md#12-conformance-vectors)
@@ -96,7 +81,7 @@ Kimi 的模型/Agent 审查（独立于实现者）对首轮 V Gate 工作树给
 ### 模型/Agent 审查（独立于实现者）P3 后续
 
 - **`selected_by` 固定为 `"user"`（本轮不改）。** 这符合当前 CLI 由用户显式选择基线的路径；schema 只能校验该值为允许的字符串枚举，不能证明选择者真实性。未来若支持 Host 选择，需要提供实际选择者，不伪造 Host 选择路径。 [报告实现](../src/apriv/report.py)
-- **符号链接测试跳过过宽。** 已修复，实链用例仅对 `WinError 1314` 跳过。其他文件系统错误及 junction、锁句柄夹具的意外失败保留失败信号。依赖真实采集的适配器、基线及 CLI 测试保留模块级 Windows 条件。`test_case_collision_detection_is_not_filesystem_dependent`、`test_enumeration_layout_offsets_are_pinned` 和 `test_symlink_target_decoder_matches_readlink_semantics` 已移入 `tests/test_fs_adapter_portable.py`，该模块不使用 Windows API。当前本机没有可用的非 Windows 实跑环境；已知外部审查记录 Linux 实跑 135 passed / 175 skipped / 0 failed，本轮未在本机复跑，新 Ubuntu CI 待运行/待核验。 [修复与原报告核对](reviews/TARGETED_FIX_2026-12-14.md)
+- **符号链接测试跳过过宽。** 已修复，实链用例仅对 `WinError 1314` 跳过。其他文件系统错误及 junction、锁句柄夹具的意外失败保留失败信号。依赖真实采集的适配器、基线及 CLI 测试保留模块级 Windows 条件。`test_case_collision_detection_is_not_filesystem_dependent`、`test_enumeration_layout_offsets_are_pinned` 和 `test_symlink_target_decoder_matches_readlink_semantics` 已移入 `tests/test_fs_adapter_portable.py`，该模块不使用 Windows API。当前本机没有可用的非 Windows 实跑环境；已知外部审查记录 Linux 实跑 135 passed / 175 skipped / 0 failed，本轮未在本机复跑；`b95d9ab` 的 Windows CI #7 与 Ubuntu CI #1 均 completed / success（详细测试计数需登录核验）。 [修复与原报告核对](reviews/TARGETED_FIX_2026-12-14.md)
 
 ### 未决规范问题
 
@@ -106,6 +91,11 @@ Kimi 的模型/Agent 审查（独立于实现者）对首轮 V Gate 工作树给
 4. **存在但无法解析的 `record.json`。** 当前实现按操作错误退出，规范需明确该类输入的出口。 [基线读取实现](../src/apriv/baseline.py) · [SPEC §9](SPEC.md#9-verification-model)
 5. **`evidence` 的规范地位。** MANIFEST §11.6 描述了候选证据，但完整对象及 `evidence.policy_instance` 的字段契约待定义。 [MANIFEST §11.6](MANIFEST.md#116-scope-and-candidate-references)
 6. **关联的产品设计。** 上述问题引出的跨域原因映射和报告完整校验仍需产品决策，按独立事项评估。来源见外部档案 `stage1\reviews\DOC_COMPLETENESS_REVIEW_2026-12-13.md` 第 7 节。
+
+## 下一步
+
+- 当前轮已收工；下一轮产品任务（尚未开始）是实现显式自定义 Policy 的加载、校验与无 T 类原因时的分类分支，用非默认、显式记录的宽松 Policy 跑出第一个真实 `DRIFT`。默认 `apriv-default` 保持严格；宽松 Policy 的字段边界需先由用户确认。
+- 交接待办见项目根目录同级的 `F:\APRIV\APRIV_TODO_2026-12-15.md`。
 
 ## 文档入口
 

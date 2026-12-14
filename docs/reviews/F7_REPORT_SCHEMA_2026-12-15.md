@@ -4,7 +4,7 @@
 
 ## 起点与工作树
 
-- 仓库：`F:\APRIV\apriv`，分支 `main`。F7 首轮开工时 `HEAD` 为 `03b743cdfd312227011bdce6eb5bf662e3fc33e4`（短哈希 `03b743c`），当时与本地 `origin/main` 同点。该轮修复后来提交为 `01d1cd3`；后续加固轮起点与生成时工作树快照见文末“Qwen 审查后的加固”及 [PROGRESS](../PROGRESS.md) 顶部快照。
+- 仓库：`F:\APRIV\apriv`，分支 `main`。F7 首轮开工时 `HEAD` 为 `03b743cdfd312227011bdce6eb5bf662e3fc33e4`（短哈希 `03b743c`），当时与本地 `origin/main` 同点。该轮修复后来提交为 `01d1cd3`；后续加固轮起点与交付时工作树快照见文末“Qwen 审查后的加固”；本次文档同步后的当前状态基准见 [PROGRESS](../PROGRESS.md) 顶部。
 - F7 首轮开工时 `git status --short --untracked-files=all` 与 `git diff --stat` 均无输出；首轮基线测试为 Windows 11 x64 / NTFS / Python 3.11.9 / pytest 9.2.0 全量 `217 passed, 1 skipped`，唯一 SKIP 为真实符号链接创建 `WinError 1314`。
 - 修复轮在同一未提交工作树上继续，未回退或重写既有 F7 文件。当前 `.venv` 为 editable 安装，首轮本地全量为 `301 passed / 1 skipped`，但不能覆盖非 editable 安装读取 schema 的路径。
 - 环境 `.venv` 中未安装 `jsonschema`（`ModuleNotFoundError: No module named 'jsonschema'`）。两轮均未新增第三方依赖，校验器使用标准库实现 schema 所需的最小 JSON Schema 结构子集。
@@ -190,7 +190,7 @@ git diff --check
 
 ## 八、工作树状态与交接事项
 
-以上为 F7 修复轮交付时的历史工作树状态；该轮修改后来提交为 `01d1cd3`。加固轮的工作树状态与 HEAD 见文末“Qwen 审查后的加固”及 `docs/PROGRESS.md` 顶部生成时快照。
+以上为 F7 修复轮交付时的历史工作树状态；该轮修改后来提交为 `01d1cd3`。加固轮的工作树状态与 HEAD 见文末“Qwen 审查后的加固”；当前状态基准见 `docs/PROGRESS.md` 顶部。
 
 ```text
  M docs/MANIFEST.md
@@ -222,8 +222,8 @@ git diff --check
 - `tests/test_verify.py`：新增 `verify_workspace` 与 CLI `verify` 在 `validate_report` 失败时不返回/不输出报告的 fail-closed 回归。
 - `tests/test_cli.py`：帮助列表包含 `validate-report`。
 - `.github/workflows/ubuntu-ci.yml`：新增 `ubuntu-latest`、Python 3.11 x64 的 CI，执行 `python -m pip install ".[test]"`、全量 pytest 并保留 JUnit XML；现有 `windows-ci.yml` 未修改。
-- `docs/PROGRESS.md`：顶部新增“状态快照（生成时）”（生成时间含时区、完整 HEAD、`git status --porcelain` 摘要），记录生产自校验、CLI、关键字白名单、Ubuntu CI 配置和 Linux 证据边界。
-- `docs/MANIFEST.md` §11、`README.md`、`README.zh-CN.md`：同步报告自校验、`validate-report` 输出字段/退出码、Ubuntu CI 待运行/待核验及外部 Linux 记录来源；未改变报告字段语义。
+- `docs/PROGRESS.md`：顶部新增当时的“状态快照（生成时）”（生成时间含时区、完整 HEAD、`git status --porcelain` 摘要），记录生产自校验、CLI、关键字白名单、Ubuntu CI 配置和 Linux 证据边界。该快照后由 2026-12-15 文档同步替换为当前状态基准。
+- `docs/MANIFEST.md` §11、`README.md`、`README.zh-CN.md`：同步报告自校验、`validate-report` 输出字段/退出码、Ubuntu CI 当时待运行/待核验及外部 Linux 记录来源；未改变报告字段语义。
 - P3：`selected_by: "user"` 本轮不改，登记为已知限制；schema 只校验允许的字符串值，不证明选择者真实性。
 
 ### 验证命令与结果
@@ -241,7 +241,7 @@ git diff --check
 
 ### 工作树状态与未完成项
 
-加固轮不 commit、不 push。生成时 HEAD 为 `01d1cd3649a9fdbf762ac89608730a9034ef82fa`；生成时工作树清单（与 `docs/PROGRESS.md` 顶部快照一致）：
+加固轮交付时不 commit、不 push。交付时 HEAD 为 `01d1cd3649a9fdbf762ac89608730a9034ef82fa`；交付时工作树清单如下（历史记录）：
 
 ```text
  M README.md
@@ -258,4 +258,6 @@ git diff --check
 ?? .github/workflows/ubuntu-ci.yml
 ```
 
-仍待完成/核验：Ubuntu CI 尚未实际运行，结果待运行/待核验；外部 Linux 实跑记录未在本机复跑；未实现可信 PASS/DRIFT、自定义 Policy、conformance runner 或 Linux 支持承诺；`evidence` 与 `metadata_shortcut` 等未决边界同前。
+加固轮交付时仍待完成/核验：Ubuntu CI 当时尚未实际运行（后续 2026-12-15 已取得 Windows CI #7 与 Ubuntu CI #1 的 success 元数据，见下）；外部 Linux 实跑记录未在本机复跑；未实现可信 PASS/DRIFT、自定义 Policy、conformance runner 或 Linux 支持承诺；`evidence` 与 `metadata_shortcut` 等未决边界同前。
+
+后续状态（2026-12-15）：加固轮修改已提交为 `b95d9ab`；该提交的 Windows CI #7 与 Ubuntu CI #1 均 completed / success（公开 API 可见运行、步骤和产物元数据；详细日志返回 HTTP 403，CI 测试计数未在本次更新中复核）。
