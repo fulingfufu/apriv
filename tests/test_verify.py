@@ -14,6 +14,7 @@ from apriv.canonical import canonical_bytes, sha256_prefixed
 from apriv.cli import main
 from apriv.manifest import build_manifest, manifest_digest
 from apriv.models import CaptureResult, CollectionIssue
+from apriv.report_schema import ReportSchemaError
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="requires the Windows NTFS adapter")
 
@@ -207,6 +208,32 @@ def _assert_independence_declarations(report: dict, *, invocation_component: str
     ]
     assert report["time_source"]["kind"] == "local"
     assert report["time_source"]["trust_boundary"] == "unknown"
+
+
+def test_verify_schema_validation_failure_is_fail_closed(
+    baseline_workspace: tuple[Path, Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, _, record_path = baseline_workspace
+
+    def reject_report(report: dict) -> None:
+        raise ReportSchemaError(["/synthetic: rejected report"])
+
+    monkeypatch.setattr(verify, "validate_report", reject_report)
+    with pytest.raises(ReportSchemaError):
+        verify.verify_workspace(
+            root=root, record_path=record_path, identity="fixture-observer",
+        )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+    assert main(["verify", "--root", str(root), "--baseline", str(record_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "apriv verify: error:" in captured.err
+    assert "synthetic" in captured.err
 
 
 def test_verify_observer_identity_does_not_supply_trigger_identity(

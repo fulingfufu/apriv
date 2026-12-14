@@ -8,10 +8,12 @@ import json
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from . import __version__
 from .baseline import create_baseline
 from .models import AprivError
+from .report_schema import ReportSchemaError, report_errors
 from .verify import verify_workspace
 
 
@@ -19,6 +21,10 @@ def _default_identity() -> str:
     username = getpass.getuser()
     domain = os.environ.get("USERDOMAIN")
     return f"{domain}\\{username}" if domain else username
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant: {value}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,12 +64,47 @@ def build_parser() -> argparse.ArgumentParser:
     verify = commands.add_parser("verify", help="compare a workspace against a saved baseline")
     verify.add_argument("--root", required=True, help="workspace root directory to scan")
     verify.add_argument("--baseline", required=True, metavar="RECORD", help="saved baseline record.json")
+
+    validate = commands.add_parser(
+        "validate-report",
+        help="validate a saved JSON report against apriv-report/0.1",
+        description=(
+            "Validate a saved JSON verification report against apriv-report/0.1. "
+            "Exit 0: valid report; stdout is {\"valid\":true}. "
+            "Exit 2: schema violations; stdout is {\"valid\":false,\"errors\":[...]}. "
+            "Exit 1: file unreadable or invalid JSON; stdout is empty and the error is on stderr."
+        ),
+    )
+    validate.add_argument("report", metavar="REPORT", help="path to a verification report JSON file")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "validate-report":
+        try:
+            raw = Path(args.report).read_bytes()
+            report = json.loads(
+                raw.decode("utf-8", errors="strict"),
+                parse_constant=_reject_json_constant,
+            )
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            print(f"apriv validate-report: error: {exc}", file=sys.stderr)
+            return 1
+        try:
+            errors = report_errors(report)
+        except ReportSchemaError as exc:
+            print(f"apriv validate-report: error: invalid report schema definition: {exc}", file=sys.stderr)
+            return 1
+        if errors:
+            print(json.dumps(
+                {"valid": False, "errors": errors},
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            ))
+            return 2
+        print(json.dumps({"valid": True}, sort_keys=True, separators=(",", ":")))
+        return 0
     if args.command == "verify":
         try:
             report = verify_workspace(

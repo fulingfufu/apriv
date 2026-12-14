@@ -4,7 +4,7 @@
 
 ## 起点与工作树
 
-- 仓库：`F:\APRIV\apriv`，分支 `main`，开工时 `HEAD` 为 `03b743cdfd312227011bdce6eb5bf662e3fc33e4`（短哈希 `03b743c`），当时与本地 `origin/main` 同点。提交后的状态以 `git log -1` 和 `git status` 为准。
+- 仓库：`F:\APRIV\apriv`，分支 `main`。F7 首轮开工时 `HEAD` 为 `03b743cdfd312227011bdce6eb5bf662e3fc33e4`（短哈希 `03b743c`），当时与本地 `origin/main` 同点。该轮修复后来提交为 `01d1cd3`；后续加固轮起点与生成时工作树快照见文末“Qwen 审查后的加固”及 [PROGRESS](../PROGRESS.md) 顶部快照。
 - F7 首轮开工时 `git status --short --untracked-files=all` 与 `git diff --stat` 均无输出；首轮基线测试为 Windows 11 x64 / NTFS / Python 3.11.9 / pytest 9.2.0 全量 `217 passed, 1 skipped`，唯一 SKIP 为真实符号链接创建 `WinError 1314`。
 - 修复轮在同一未提交工作树上继续，未回退或重写既有 F7 文件。当前 `.venv` 为 editable 安装，首轮本地全量为 `301 passed / 1 skipped`，但不能覆盖非 editable 安装读取 schema 的路径。
 - 环境 `.venv` 中未安装 `jsonschema`（`ModuleNotFoundError: No module named 'jsonschema'`）。两轮均未新增第三方依赖，校验器使用标准库实现 schema 所需的最小 JSON Schema 结构子集。
@@ -190,7 +190,7 @@ git diff --check
 
 ## 八、工作树状态与交接事项
 
-本轮执行者不 commit、不 push。交付时工作树保持未提交，最终状态如下。用户审阅后将这些修改随本次提交纳入版本库；提交后的 HEAD 以 `git log -1` 为准。
+以上为 F7 修复轮交付时的历史工作树状态；该轮修改后来提交为 `01d1cd3`。加固轮的工作树状态与 HEAD 见文末“Qwen 审查后的加固”及 `docs/PROGRESS.md` 顶部生成时快照。
 
 ```text
  M docs/MANIFEST.md
@@ -208,3 +208,54 @@ git diff --check
 2. 可信 PASS/DRIFT 实现落地时，再增加对策略字段与信任维度/独立性声明一致性的语义校验；本轮 schema 已接受符合 §11 结构的合法 PASS/DRIFT 样本，不代表已实现可信 PASS/DRIFT 或完整 conformance。
 3. 如需与外部 `jsonschema` 实现交叉验证，可在测试可选依赖中固定版本并增加兼容性测试；当前仓库环境无该包，校验入口保持零运行时依赖。
 4. conformance runner、可信判定实现和 Linux/VM 验证均不在本轮范围，交由后续独立事项。
+
+## 九、Qwen 审查后的加固（2026-12-15）
+
+加固轮起点：`HEAD` 为 `01d1cd3649a9fdbf762ac89608730a9034ef82fa`（`01d1cd3`），工作树干净；Windows 全量基线为 `309 passed, 1 skipped`。外部审查记录的 Linux 实跑 `135 passed / 175 skipped / 0 failed` 只是外部记录，本轮未在本机复跑，也不作为新 Ubuntu CI 结果。
+
+### 实际修改
+
+- `src/apriv/verify.py`：`verify_workspace` 在 `build_report` 后调用 `validate_report(report)`；不合规时抛出 `ReportSchemaError`（`ValueError` 子类），CLI `verify` 按操作错误退出 `1`，stdout 为空，错误写 stderr，失败关闭。
+- `src/apriv/cli.py`：新增 `apriv validate-report REPORT`。合法报告退出 `0`，stdout 为 `{"valid":true}`；schema 违规退出 `2`，stdout 为 `{"valid":false,"errors":[...]}`；文件不可读、非 UTF-8 或非法 JSON（含 `NaN` 等非常量）退出 `1`，stdout 为空，错误写 stderr。`validate-report --help` 写明输出字段与退出码；`verify` 成功路径字段/排序/退出码未改。
+- `src/apriv/report_schema.py`：建立 `SUPPORTED_SCHEMA_KEYWORDS` 白名单，`validate_schema_document()` 递归扫描 `$defs`、`properties`、`additionalProperties`、`items`、`allOf`/`anyOf`/`oneOf`、`not`/`if`/`then`/`else` 等 schema 节点；遇到 `contains`、`dependentRequired` 等未知关键字抛出 `ReportSchemaError`。`load_schema()` 与 `report_errors()` 均先执行扫描。删除 `SCHEMA_PATH` 与 `Path(__file__)`，只保留 `importlib.resources` 读取机制；本节取代前文关于 `SCHEMA_PATH` 的历史描述。
+- `tests/test_report_schema.py`：schema 加载改用 `importlib.resources`；新增未知关键字 fail-closed（`contains`、`dependentRequired` 注入 schema 副本，覆盖加载校验与 `validate_report`/`report_errors`）、`validate-report` CLI 合法/非法/操作错误/帮助契约测试。
+- `tests/test_verify.py`：新增 `verify_workspace` 与 CLI `verify` 在 `validate_report` 失败时不返回/不输出报告的 fail-closed 回归。
+- `tests/test_cli.py`：帮助列表包含 `validate-report`。
+- `.github/workflows/ubuntu-ci.yml`：新增 `ubuntu-latest`、Python 3.11 x64 的 CI，执行 `python -m pip install ".[test]"`、全量 pytest 并保留 JUnit XML；现有 `windows-ci.yml` 未修改。
+- `docs/PROGRESS.md`：顶部新增“状态快照（生成时）”（生成时间含时区、完整 HEAD、`git status --porcelain` 摘要），记录生产自校验、CLI、关键字白名单、Ubuntu CI 配置和 Linux 证据边界。
+- `docs/MANIFEST.md` §11、`README.md`、`README.zh-CN.md`：同步报告自校验、`validate-report` 输出字段/退出码、Ubuntu CI 待运行/待核验及外部 Linux 记录来源；未改变报告字段语义。
+- P3：`selected_by: "user"` 本轮不改，登记为已知限制；schema 只校验允许的字符串值，不证明选择者真实性。
+
+### 验证命令与结果
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_report_schema.py
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+git diff --check
+```
+
+- 仓库 `.venv`：`tests/test_report_schema.py` **100 passed**；全量 **318 passed, 1 skipped**（唯一跳过仍为真实符号链接创建 `WinError 1314`）。
+- 非 editable 安装：新建 `C:\Temp\apriv-f7-hardening-20261215\venv`，执行 `pip install --disable-pip-version-check ".[test]"`、以包内 `importlib.resources` 确认 schema 路径位于 site-packages 的 `apriv\apriv-report-0.1.schema.json`，再运行 `tests/test_report_schema.py` 得 **100 passed**，无 `FileNotFoundError`。
+- `git diff --check`：通过。
+
+### 工作树状态与未完成项
+
+加固轮不 commit、不 push。生成时 HEAD 为 `01d1cd3649a9fdbf762ac89608730a9034ef82fa`；生成时工作树清单（与 `docs/PROGRESS.md` 顶部快照一致）：
+
+```text
+ M README.md
+ M README.zh-CN.md
+ M docs/MANIFEST.md
+ M docs/PROGRESS.md
+ M docs/reviews/F7_REPORT_SCHEMA_2026-12-15.md
+ M src/apriv/cli.py
+ M src/apriv/report_schema.py
+ M src/apriv/verify.py
+ M tests/test_cli.py
+ M tests/test_report_schema.py
+ M tests/test_verify.py
+?? .github/workflows/ubuntu-ci.yml
+```
+
+仍待完成/核验：Ubuntu CI 尚未实际运行，结果待运行/待核验；外部 Linux 实跑记录未在本机复跑；未实现可信 PASS/DRIFT、自定义 Policy、conformance runner 或 Linux 支持承诺；`evidence` 与 `metadata_shortcut` 等未决边界同前。

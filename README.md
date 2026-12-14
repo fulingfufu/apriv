@@ -48,16 +48,20 @@ $ReportPath
 
 `capture` requires `--root` (the absolute workspace path), `--store` (outside the workspace), `--root-id` (the workspace identifier), and `--recovery-point-id` (the declared recovery point). Its stdout JSON provides `record_path` and `manifest_path`. Keep `$Store\<baseline-id>\record.json` and `manifest.json` together in their original baseline directory.
 
-`verify` requires `--root` and `--baseline`. Pass the saved `record.json` as `--baseline`. The command writes JSON to stdout, and the example saves it to `$Demo\verify.json` outside the scanned tree. The example yields `DIFFERENCES`, one `CONTENT_CHANGED` discrepancy, and `UNKNOWN` with `diagnostic_only: true`. `MATCH` means the comparison found zero confirmed differences. Check `coverage_gaps` and `result` for what the report can conclude.
+`verify` requires `--root` and `--baseline`. Pass the saved `record.json` as `--baseline`. The command writes JSON to stdout, and the example saves it to `$Demo\verify.json` outside the scanned tree. The example yields `DIFFERENCES`, one `CONTENT_CHANGED` discrepancy, and `UNKNOWN` with `diagnostic_only: true`. `MATCH` means the comparison found zero confirmed differences. Check `coverage_gaps` and `result` for what the report can conclude. `verify` validates every generated report against `apriv-report/0.1` before writing stdout; a schema validation failure is an operational error and no report is emitted.
+
+`validate-report` takes a saved report JSON path and checks it against `apriv-report/0.1`. On success stdout is `{"valid":true}`. On schema violations stdout is `{"valid":false,"errors":[...]}`; each element of `errors` is a machine-readable error string with a JSON pointer path where applicable.
 
 | Command | Exit code | Meaning |
 |---|---:|---|
 | `capture` | `0` | Baseline saved and read back. Its trust status is `not_evaluated`. |
-| `capture` or `verify` | `1` | Operational failure. See stderr. No verification report is emitted. |
+| `validate-report` | `0` | Valid report. Stdout is `{"valid":true}`. |
+| `capture`, `verify`, or `validate-report` | `1` | Operational failure. See stderr; stdout is empty. For `validate-report` this includes an unreadable file or invalid JSON input. |
 | `verify` | `2` | Stdout contains an `UNKNOWN` report. A blocked comparison has `comparison.outcome: NOT_PERFORMED`. |
+| `validate-report` | `2` | Report violates `apriv-report/0.1`. Stdout is `{"valid":false,"errors":[...]}`. |
 | CLI argument parsing | `2` | Invalid command or arguments. Usage and the error appear on stderr. |
 
-Use `& $Python -m apriv capture --help` and `& $Python -m apriv verify --help` for the full option lists. The installed `apriv` command also accepts these arguments.
+Use `& $Python -m apriv capture --help`, `& $Python -m apriv verify --help`, and `& $Python -m apriv validate-report --help` for the full option lists and CLI validation contract. The installed `apriv` command also accepts these arguments.
 
 ## The problem
 
@@ -173,7 +177,13 @@ Absent by design, outside the current scope (do not read these as pending work):
 
 ## Tests and CI
 
-From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Capture and verification fixtures require Windows and a local NTFS test temporary directory. The portable adapter checks are in `tests/test_fs_adapter_portable.py`. Non-Windows execution has not been validated in this repository. The Windows CI workflow is configured to run the same suite on `windows-2025` with Python 3.11 x64 and retain JUnit XML. The public run page shows the job status and artifact listing. GitHub requires sign-in for detailed logs and artifact downloads. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Capture and verification fixtures require Windows and a local NTFS test temporary directory. The portable adapter checks are in `tests/test_fs_adapter_portable.py`. The latest local Windows hardening run passed 318 tests with 1 skip; the skip is real symlink creation returning `WinError 1314`.
+
+This repository has not rerun the suite on a non-Windows host locally in this round. An external review record reports a Linux run of 135 passed / 175 skipped / 0 failed; that count is an external record, not a local result from this round, and 175 Windows-specific tests were skipped. The Windows CI workflow is configured to run the same suite on `windows-2025` with Python 3.11 x64 and retain JUnit XML. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+
+A new Ubuntu CI workflow is configured for `ubuntu-latest` with Python 3.11 x64: it runs `pip install ".[test]"`, the full pytest suite, and retains JUnit XML. Its GitHub run result has not been obtained and remains pending/unverified; no Ubuntu CI pass is claimed. [Ubuntu CI workflow](https://github.com/fulingfufu/apriv/actions/workflows/ubuntu-ci.yml)
+
+GitHub requires sign-in for detailed logs and artifact downloads.
 
 ## License
 

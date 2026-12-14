@@ -15,6 +15,7 @@ from .fs_adapter import capture_workspace, utc_timestamp
 from .models import BaselineStoreError, ComparisonError
 from .policy import default_policy
 from .report import build_report
+from .report_schema import validate_report
 
 
 def verify_workspace(
@@ -67,7 +68,7 @@ def verify_workspace(
             raise ComparisonError("comparison inputs did not complete validation")
         comparison = join_manifests(baseline.document, observed.document)
     classification = classify_default(comparison, assessment, v_reasons=blockers)
-    return build_report(
+    report = build_report(
         capture=capture,
         saved=saved,
         baseline=baseline,
@@ -80,3 +81,5 @@ def verify_workspace(
         policy=policy,
         invocation_component=invocation_component,
     )
+    validate_report(report)
+    return report

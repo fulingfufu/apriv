@@ -48,16 +48,20 @@ $ReportPath
 
 `capture` 必填 `--root`（工作区绝对路径）、`--store`（工作区外的存储目录）、`--root-id`（工作区标识）和 `--recovery-point-id`（声明的恢复点标识）。stdout 的 JSON 提供 `record_path` 和 `manifest_path`。请将 `$Store\<baseline-id>\record.json` 和 `manifest.json` 保存在原基线目录内。
 
-`verify` 必填 `--root` 和 `--baseline`，后者指向已保存的 `record.json`。命令向 stdout 写 JSON，示例将它保存到工作区外的 `$Demo\verify.json`。预期报告为 `DIFFERENCES`、一条 `CONTENT_CHANGED` 和诊断性 `UNKNOWN`，并带有 `diagnostic_only: true`。`MATCH` 表示比较未发现可确认差异，覆盖情况和最终判定分别查看 `coverage_gaps` 与 `result`。
+`verify` 必填 `--root` 和 `--baseline`，后者指向已保存的 `record.json`。命令向 stdout 写 JSON，示例将它保存到工作区外的 `$Demo\verify.json`。预期报告为 `DIFFERENCES`、一条 `CONTENT_CHANGED` 和诊断性 `UNKNOWN`，并带有 `diagnostic_only: true`。`MATCH` 表示比较未发现可确认差异，覆盖情况和最终判定分别查看 `coverage_gaps` 与 `result`。`verify` 在写 stdout 前用 `apriv-report/0.1` 校验每份生成的报告；校验失败按操作错误处理，不输出报告。
+
+`validate-report` 接收已保存报告的 JSON 路径并按 `apriv-report/0.1` 校验。合法时 stdout 为 `{"valid":true}`；schema 违规时 stdout 为 `{"valid":false,"errors":[...]}`，`errors` 的每个元素是机器可读错误字符串，适用时包含 JSON pointer 路径。
 
 | 命令 | 退出码 | 含义 |
 |---|---:|---|
 | `capture` | `0` | 基线保存并读回成功，信任状态为 `not_evaluated`。 |
-| `capture` 或 `verify` | `1` | 整体操作失败。错误写入 stderr，无验证报告。 |
+| `validate-report` | `0` | 报告合法。stdout 为 `{"valid":true}`。 |
+| `capture`、`verify` 或 `validate-report` | `1` | 整体操作失败。错误写入 stderr，stdout 为空；`validate-report` 的文件不可读或非合法 JSON 输入也走此出口。 |
 | `verify` | `2` | stdout 已输出 `UNKNOWN` 报告。比较前置条件失败时，`comparison.outcome` 为 `NOT_PERFORMED`。 |
+| `validate-report` | `2` | 报告违反 `apriv-report/0.1`。stdout 为 `{"valid":false,"errors":[...]}`。 |
 | CLI 参数解析 | `2` | 命令或参数无效，用法和错误写入 stderr。 |
 
-完整参数可通过 `& $Python -m apriv capture --help` 和 `& $Python -m apriv verify --help` 查看。安装后的 `apriv` 命令也接受同样的参数。
+完整参数和 CLI 校验契约可通过 `& $Python -m apriv capture --help`、`& $Python -m apriv verify --help` 与 `& $Python -m apriv validate-report --help` 查看。安装后的 `apriv` 命令也接受同样的参数。
 
 ## 问题背景
 
@@ -173,7 +177,13 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 ## 测试与 CI
 
-安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。可移植的适配器检查位于 `tests/test_fs_adapter_portable.py`。本仓库尚未验证非 Windows 执行。Windows CI 工作流配置为在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。公开运行页可查看任务状态及产物列表，详细日志与产物下载需要登录 GitHub。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。可移植的适配器检查位于 `tests/test_fs_adapter_portable.py`。本轮 Windows 本机加固实跑为 318 项通过、1 项跳过；跳过的是真实符号链接创建返回 `WinError 1314`。
+
+本轮未在本机非 Windows 主机复跑测试套件。已知外部审查记录中有一次 Linux 实跑为 135 项通过、175 项跳过、0 项失败；该数字属于外部记录，不是本轮本机结果，其中 175 项 Windows 专属用例被跳过。Windows CI 工作流配置为在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+
+新增 Ubuntu CI 工作流，配置为在 `ubuntu-latest` 和 Python 3.11 x64 上执行 `pip install ".[test]"`、全量 pytest，并保留 JUnit XML。尚未取得该 GitHub 工作流运行结果，状态为待运行/待核验，不声称 Ubuntu CI 已通过。 [Ubuntu CI 工作流](https://github.com/fulingfufu/apriv/actions/workflows/ubuntu-ci.yml)
+
+GitHub 的详细日志与产物下载需要登录。
 
 ## 许可证
 

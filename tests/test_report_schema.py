@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
+from importlib import resources
 from pathlib import Path
 from typing import Any, Callable
 
@@ -14,7 +15,6 @@ from apriv import report_schema
 from apriv.canonical import canonical_bytes
 from apriv.cli import main
 from apriv.report_schema import (
-    SCHEMA_PATH,
     ReportSchemaError,
     load_schema,
     report_errors,
@@ -246,12 +246,130 @@ def _valid_drift_with_p_reasons() -> dict[str, Any]:
 
 def test_schema_file_is_loadable_json_schema() -> None:
     schema = load_schema()
-    assert SCHEMA_PATH == Path(report_schema.__file__).resolve().with_name(
-        "apriv-report-0.1.schema.json"
-    )
-    assert SCHEMA_PATH.is_file()
+    resource = resources.files("apriv").joinpath("apriv-report-0.1.schema.json")
+    assert resource.is_file()
+    assert json.loads(resource.read_text(encoding="utf-8")) == schema
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert schema["properties"]["report_schema"]["const"] == "apriv-report/0.1"
+
+
+@pytest.mark.parametrize(("keyword", "value"), [
+    ("contains", {"const": "x"}),
+    ("dependentRequired", {"report_id": ["result"]}),
+])
+def test_unsupported_schema_keywords_fail_closed(
+    keyword: str,
+    value: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schema = copy.deepcopy(load_schema())
+    schema["properties"]["adapter"][keyword] = value
+    with pytest.raises(ReportSchemaError, match=keyword):
+        report_schema.validate_schema_document(schema)
+    monkeypatch.setattr(report_schema, "load_schema", lambda: schema)
+    with pytest.raises(ReportSchemaError, match=keyword):
+        report_errors(_base_report())
+    with pytest.raises(ReportSchemaError, match=keyword):
+        validate_report(_base_report())
+
+
+@pytest.mark.parametrize("keyword", ["contains", "dependentRequired"])
+def test_load_schema_rejects_unsupported_keywords(
+    keyword: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schema = copy.deepcopy(load_schema())
+    schema[keyword] = {}
+
+    class _SchemaResource:
+        def joinpath(self, name: str) -> "_SchemaResource":
+            return self
+
+        def read_text(self, encoding: str) -> str:
+            return json.dumps(schema)
+
+    monkeypatch.setattr(
+        report_schema.resources, "files", lambda package: _SchemaResource()
+    )
+    report_schema.load_schema.cache_clear()
+    try:
+        with pytest.raises(ReportSchemaError, match=keyword):
+            report_schema.load_schema()
+    finally:
+        report_schema.load_schema.cache_clear()
+
+
+def test_validate_report_cli_accepts_valid_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(_base_report()), encoding="utf-8")
+    assert main(["validate-report", str(path)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {"valid": True}
+
+
+def test_validate_report_cli_rejects_invalid_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = _base_report()
+    report["report_schema"] = "apriv-report/9.0"
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert main(["validate-report", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload["valid"] is False
+    assert isinstance(payload["errors"], list) and payload["errors"]
+    assert any("report_schema" in error for error in payload["errors"])
+
+
+def test_validate_report_cli_operational_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing = tmp_path / "missing.json"
+    assert main(["validate-report", str(missing)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "apriv validate-report: error:" in captured.err
+
+    broken = tmp_path / "broken.json"
+    broken.write_bytes(b"{")
+    assert main(["validate-report", str(broken)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "apriv validate-report: error:" in captured.err
+
+    non_utf8 = tmp_path / "non-utf8.json"
+    non_utf8.write_bytes(b"\xff")
+    assert main(["validate-report", str(non_utf8)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "apriv validate-report: error:" in captured.err
+
+    non_json_constant = tmp_path / "nan.json"
+    non_json_constant.write_text('{"valid": NaN}', encoding="utf-8")
+    assert main(["validate-report", str(non_json_constant)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "apriv validate-report: error:" in captured.err
+
+
+def test_validate_report_help_documents_output_and_exit_codes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["validate-report", "--help"])
+    assert exc_info.value.code == 0
+    output = capsys.readouterr().out
+    assert "REPORT" in output
+    assert "valid" in output
+    assert "errors" in output
+    assert "Exit 0" in output
+    assert "Exit 1" in output
+    assert "Exit 2" in output
 
 
 def test_synthetic_unknown_report_is_valid() -> None:

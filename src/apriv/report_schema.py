@@ -13,12 +13,40 @@ import json
 import re
 from functools import lru_cache
 from importlib import resources
-from pathlib import Path
 from typing import Any
 
 REPORT_SCHEMA_ID = "apriv-report/0.1"
 SCHEMA_NAME = "apriv-report-0.1.schema.json"
-SCHEMA_PATH = Path(__file__).resolve().with_name(SCHEMA_NAME)
+SUPPORTED_SCHEMA_KEYWORDS = frozenset({
+    "$schema",
+    "$id",
+    "title",
+    "description",
+    "$defs",
+    "$ref",
+    "type",
+    "const",
+    "enum",
+    "required",
+    "properties",
+    "additionalProperties",
+    "items",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minimum",
+    "maximum",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+})
 
 _V_REASONS = (
     "invalid_manifest",
@@ -65,13 +93,63 @@ class ReportSchemaError(ValueError):
         super().__init__("; ".join(errors))
 
 
+def _scan_schema_node(schema: Any, path: str, errors: list[str]) -> None:
+    if isinstance(schema, bool):
+        return
+    if not isinstance(schema, dict):
+        errors.append(f"{path}: schema node must be an object or boolean")
+        return
+    for keyword in sorted(set(schema) - SUPPORTED_SCHEMA_KEYWORDS):
+        errors.append(f"{path}: unsupported schema keyword {keyword!r}")
+
+    for container in ("$defs", "properties"):
+        if container not in schema:
+            continue
+        mapping = schema[container]
+        if not isinstance(mapping, dict):
+            errors.append(f"{path}/{container}: must be an object of schemas")
+            continue
+        for name, subschema in mapping.items():
+            _scan_schema_node(
+                subschema, f"{path}/{container}{_escape_path(name)}", errors
+            )
+
+    for keyword in ("additionalProperties", "items"):
+        if keyword in schema and not isinstance(schema[keyword], bool):
+            _scan_schema_node(schema[keyword], f"{path}/{keyword}", errors)
+
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        if keyword not in schema:
+            continue
+        branches = schema[keyword]
+        if not isinstance(branches, list):
+            errors.append(f"{path}/{keyword}: must be an array of schemas")
+            continue
+        for index, subschema in enumerate(branches):
+            _scan_schema_node(subschema, f"{path}/{keyword}/{index}", errors)
+
+    for keyword in ("not", "if", "then", "else"):
+        if keyword in schema:
+            _scan_schema_node(schema[keyword], f"{path}/{keyword}", errors)
+
+
+def validate_schema_document(schema: Any) -> None:
+    """Reject schema documents containing unsupported or malformed keywords."""
+    errors: list[str] = []
+    _scan_schema_node(schema, "#", errors)
+    if errors:
+        raise ReportSchemaError(errors)
+
+
 @lru_cache(maxsize=1)
 def load_schema() -> dict[str, Any]:
-    """Load the versioned report schema document from package data."""
+    """Load and keyword-check the versioned report schema from package data."""
     schema_text = resources.files(__package__).joinpath(SCHEMA_NAME).read_text(
         encoding="utf-8"
     )
-    return json.loads(schema_text)
+    schema = json.loads(schema_text)
+    validate_schema_document(schema)
+    return schema
 
 
 def _json_equal(left: Any, right: Any) -> bool:
@@ -196,8 +274,8 @@ def _validate_node(
                 if any(_json_equal(item, earlier) for earlier in value[:index]):
                     errors.append(f"{path}: items must be unique")
                     break
-        items = schema.get("items")
-        if isinstance(items, dict):
+        if "items" in schema:
+            items = schema["items"]
             for index, item in enumerate(value):
                 _validate_node(
                     item, items, f"{path}{_escape_path(index)}", root, errors
@@ -391,6 +469,7 @@ def _semantic_errors(report: dict[str, Any]) -> list[str]:
 def report_errors(report: Any) -> list[str]:
     """Return all contract violations for a report object."""
     schema = load_schema()
+    validate_schema_document(schema)
     errors = _collect_errors(report, schema, "", schema)
     if not errors and isinstance(report, dict):
         errors = _semantic_errors(report)

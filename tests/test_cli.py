@@ -19,6 +19,7 @@ def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
     output = capsys.readouterr().out
     assert "capture" in output
     assert "verify" in output
+    assert "validate-report" in output
 
 
 def test_verify_requires_an_explicit_root_and_baseline(capsys: pytest.CaptureFixture[str]) -> None:
