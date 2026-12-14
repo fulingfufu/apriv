@@ -1,6 +1,8 @@
 # APRIV 定向核查与修复记录
 
-2026-12-14（Asia/Shanghai），执行者 Astra 6.3。范围为 Qwen 提出的三个问题、相关回归和历史测试证据。实施与本机 Agent 自测已完成，独立复评和用户正式验收待进行。
+2026-12-14（Asia/Shanghai），执行者 Astra 6.3。范围为 Qwen 提出的三个问题、相关回归和历史测试证据。实施与本机 Agent 自测已完成，模型/Agent 复评（独立于实现者）和用户正式验收待进行。
+
+2026-12-15 注：本记录所述上一轮工作后来提交为 `6573523`。以下原始计数和结论保持不变。
 
 ## 执行前 Git 状态
 
@@ -56,17 +58,25 @@
 
 ## 历史测试证据与平台
 
-历史环境为 Windows x64 / NTFS、Python 3.11.9、pytest 9.2.0。首轮、F1 / F3 / F4、F5 / F6 的原命令与计数见外部档案各自的验证节。前两阶段的产物可从下一轮的起始快照还原。以 `git show <rev>:<path>` 导出测试所需的 tracked 文件，叠加 `files.json` 核对过 SHA-256 的快照文件，指向副本的 `src` 并确认实际导入位置。每组在新目录使用相同解释器运行，保留命令、日志和 JUnit。精确重建及选例命令见 `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py`。
+历史环境为 Windows x64 / NTFS、Python 3.11.9、pytest 9.2.0。首轮、F1 / F3 / F4、F5 / F6 的原命令与计数见外部档案各自的验证节。前两阶段的产物可从下一轮的起始快照还原。以 `git show <rev>:<path>` 导出测试所需的 tracked 文件，叠加 `files.json` 核对过 SHA-256 的快照文件，指向副本的 `src` 并确认实际导入位置。每组在新目录使用相同解释器运行，保留命令、日志和 JUnit。精确重建及选例命令实际位于 `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py`，该脚本和快照目录不在仓库，也不在 `F:\APRIV-archive`。
 
-| 历史来源或重建基线 | 原记录的证据级别 | 本轮实际复跑通过 / 失败 / 跳过 |
-|---|---|---|
-| `7ce9426` / `bda5565` | 首个 fixture 独立审查 §4 实跑，分别记 145 / 1 和 151 / 1 | 全量 145 / 0 / 1 与 151 / 0 / 1。`bda5565` 定向 10 / 0 / 0 |
-| `f713bd6` / 裸 `3723032` | 本地 CI 日志与文档同步，另有 Kimi 初审在旧代码实跑 151 / 1 | 两者全量均为 151 / 0 / 1。`C:\Temp\apriv-ci-eb84875-local\apriv-pytest.xml` 另可读出 152 条、0 错误、1 跳过 |
-| 首轮 V Gate，叠加 `apriv-vgate-start-ab497f1ecf6c4f0ba7db133f5b9509a4` | Agent 自测报告，同时有独立 Kimi 复跑 §6.1 | 全量 178 / 0 / 1，定向 56 / 0 / 0 |
-| F1 / F3 / F4，叠加 `apriv-f5-f6-start-39daca4706234aed9811bfb156ea0ad8` | 历史 Agent 自测 | 全量 195 / 0 / 1，定向 48 / 0 / 0，另有 2 项未选 |
-| F5 / F6，叠加 `apriv-doc-repair-start-f7e9d1f1c6174fed9e23be15f0ddb572` | 历史 Agent 自测及文档独立审查另行实跑。后者以 `-q -o addopts= -p no:cacheprovider` 在 D: 临时目录执行，范围见该报告 §8 | 全量 201 / 0 / 1，定向 28 / 0 / 0，另有 28 项未选。相关模块 79 / 0 / 0。快照的产品源、测试、向量及 `pyproject.toml` 与开工工作树逐字节一致 |
+可从仓库根目录调用以下命令重建历史目录。命令依赖上述外部临时脚本和三个快照目录，不能只凭当前仓库独立复算。
 
-以上历史复跑由本轮实施者执行。各次全量跳过来自真实符号链接创建的 `WinError 1314`。旧文档修复记录的静态校验属于原报告范围。本轮重建用 C: 测试临时目录，复现源码与测试计数。指定旧宿主状态和云端作业本身保留为历史证据。
+```powershell
+& .\.venv\Scripts\python.exe C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py
+```
+
+| 历史来源或重建基线 | 原记录的证据级别 | 证据等级 | 复算依赖 | 本轮实际复跑通过 / 失败 / 跳过 |
+|---|---|---|---|---|
+| `7ce9426` / `bda5565` | 首个 fixture 独立审查 §4 实跑，分别记 145 / 1 和 151 / 1 | 历史存档 | 外部历史复跑脚本 `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py` 及快照/重建目录 | 全量 145 / 0 / 1 与 151 / 0 / 1。`bda5565` 定向 10 / 0 / 0 |
+| `f713bd6` / 裸 `3723032` | 本地 CI 日志与文档同步，另有 Kimi 初审在旧代码实跑 151 / 1 | 历史存档 | `replay.py` 及 `C:\Temp\apriv-ci-eb84875-local\apriv-pytest.xml`；该 XML 可读出 152 条、0 错误、1 跳过 | 两者全量均为 151 / 0 / 1 |
+| 首轮 V Gate，叠加 `apriv-vgate-start-ab497f1ecf6c4f0ba7db133f5b9509a4` | Agent 自测报告，同时有独立 Kimi 复跑 §6.1 | 历史存档 | Agent 自测记录与 Kimi 的模型/Agent 审查；`replay.py` 与 `C:\Temp\apriv-vgate-start-ab497f1ecf6c4f0ba7db133f5b9509a4` | 全量 178 / 0 / 1，定向 56 / 0 / 0 |
+| F1 / F3 / F4，叠加 `apriv-f5-f6-start-39daca4706234aed9811bfb156ea0ad8` | 历史 Agent 自测 | 历史存档 | `replay.py` 与 `C:\Temp\apriv-f5-f6-start-39daca4706234aed9811bfb156ea0ad8` | 全量 195 / 0 / 1，定向 48 / 0 / 0，另有 2 项未选 |
+| F5 / F6，叠加 `apriv-doc-repair-start-f7e9d1f1c6174fed9e23be15f0ddb572` | 历史 Agent 自测及文档独立审查另行实跑。后者以 `-q -o addopts= -p no:cacheprovider` 在 D: 临时目录执行，范围见该报告 §8 | 历史存档 | `replay.py` 与 `C:\Temp\apriv-doc-repair-start-f7e9d1f1c6174fed9e23be15f0ddb572` | 全量 201 / 0 / 1，定向 28 / 0 / 0，另有 28 项未选。相关模块 79 / 0 / 0。快照的产品源、测试、向量及 `pyproject.toml` 与开工工作树逐字节一致 |
+
+“原记录的证据级别”列保留原表文字；新增的“证据等级”和“复算依赖”两列属于本轮补充，不替换原记录。
+
+以上历史复跑由本轮实施者执行，证据等级为历史存档。各次全量跳过来自真实符号链接创建的 `WinError 1314`。旧文档修复记录的静态校验属于原报告范围。本轮重建用 C: 测试临时目录，复现源码与测试计数。指定旧宿主状态和云端作业本身保留为历史证据。
 
 逐份读取 `F:\APRIV-archive\stage1\reviews` 的 7 个归档文件。每份实际 SHA-256 和字节数均与 `ARCHIVE-MANIFEST.json` 的 `sha256`、`sha256_archive`、`bytes` 匹配，且与归档前副本 `C:\Temp\apriv-doc-repair-start-f7e9d1f1c6174fed9e23be15f0ddb572\docs\reviews` 的字节及快照索引匹配。对应关系如下。
 
@@ -80,9 +90,9 @@
 | `V_GATE_UNKNOWN_F5_F6_FIX.md` | `6e90cb48c31e11e44f390becbfff8d3c57b2230031a97b2ebd96cd52ab55971a` |
 | `DOC_COMPLETENESS_REVIEW_2026-12-13.md` | `ccf567c59a375f53ddd8ea48f134ab847257d68dc8fc3340675338cd90b19ac2` |
 
-GitHub `Windows CI #1` 在 2026-12-13 对 `f713bd6` 使用 `windows-2025`。公开 API 确认 run `49111621514`、job `151072486430`、测试和上传步骤成功。产物 `16674684637` 的公开摘要与 CI 实施报告一致。云端日志接口返回 HTTP 403，JUnit 下载接口返回 401。云端用例计数、跳过原因、镜像与解释器实际补丁版本当前无法复核。本机日志与云端元数据单独留存。 [CI 实施报告](CI_IMPLEMENTATION_REPORT.md)
+GitHub `Windows CI #1` 在 2026-12-13 对 `f713bd6` 使用 `windows-2025`。公开 API 只能确认 run `49111621514`、job `151072486430`、测试和上传步骤的元数据。产物 `16674684637` 的公开摘要与 CI 实施报告一致。云端日志接口返回 HTTP 403，JUnit 下载接口返回 401。云端用例计数、跳过原因、镜像与解释器实际补丁版本当前无法复核，因此该行属于不可核验声明。本机日志与云端元数据单独留存。 [CI 实施报告](CI_IMPLEMENTATION_REPORT.md)
 
-Windows 适配器、基线和真实采集 CLI 测试已加平台条件。全量平台为 Windows，本机无 WSL 发行版，非 Windows 执行结果待实测。真实符号链接测试只对 `WinError 1314` 执行 SKIP。测试注入 1314、3 和 5，分别验证缺特权跳过和其他异常原样传出。junction、独占句柄与注入 reparse point 的夹具失败保留失败信号。`_rename_with_retry` 的暂态重试在超时后重新抛错，保留原测试行为。
+Windows 适配器、基线和真实采集 CLI 测试已加平台条件。`tests/test_fs_adapter.py` 保持模块级 Windows skip，纯逻辑用例 `test_case_collision_detection_is_not_filesystem_dependent`、`test_enumeration_layout_offsets_are_pinned` 和 `test_symlink_target_decoder_matches_readlink_semantics` 已移入 `tests/test_fs_adapter_portable.py`。本机没有可用 WSL 发行版，非 Windows 执行结果未验证。真实符号链接测试只对 `WinError 1314` 执行 SKIP。测试注入 1314、3 和 5，分别验证缺特权跳过和其他异常原样传出。junction、独占句柄与注入 reparse point 的夹具失败保留失败信号。`_rename_with_retry` 的暂态重试在超时后重新抛错，保留原测试行为。
 
 ## 本轮实测
 

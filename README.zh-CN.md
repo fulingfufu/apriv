@@ -112,9 +112,9 @@ APRIV 依据经过验证的恢复基线，将实际观测到的回滚后状态�
 
 `UNKNOWN` 不等于 `PASS`。绝不因为验证不完整就宣称系统已经恢复。
 
-## 一个第三方可以复算的结果
+## 以固定输入复算结果的项目目标
 
-APRIV 的报告意在让一个既不信任 Agent 也不信任回滚机制的人离线复现。这要求问题本身被钉死：Manifest Schema、路径编码与排序、空目录与符号链接的处理、忽略规则、哈希算法与规范化序列化，以及报告如何引用基线。
+APRIV 的报告设计为可根据固定输入离线复算。这要求问题本身被钉死：Manifest Schema、路径编码与排序、空目录与符号链接的处理、忽略规则、哈希算法与规范化序列化，以及报告如何引用基线。
 
 这些东西在 [docs/MANIFEST.md](docs/MANIFEST.md) 中针对第一个受支持的状态域（工作区文件系统）做了定义。
 
@@ -132,16 +132,24 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - [docs/POLICY.md](docs/POLICY.md) —— `apriv-policy/0.1` 和默认 Policy 实例
 - [docs/PROGRESS.md](docs/PROGRESS.md) —— 当前开发进度：已实现什么、未实现什么、下次从哪里接着做
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) —— 开发原则与当前 MVP 范围（与其他文档冲突时以它为准）
-- [首个 fixture 独立审查](docs/reviews/FIRST_FIXTURE_REVIEW.md) —— 首个真实诊断闭环的证据与结论
+- [首个 fixture 模型/Agent 审查（独立于实现者）](docs/reviews/FIRST_FIXTURE_REVIEW.md) —— 首个真实诊断闭环的证据与结论
 - [CI 实施报告](docs/reviews/CI_IMPLEMENTATION_REPORT.md) —— 本地验证与首轮 GitHub Actions 运行
-- V Gate 审查发现与修复。 [实现与回归记录](docs/PROGRESS.md#v-gate-实现与验收)；独立审计与审查原文存于项目外部档案，不在仓库内
-- 文档一致性。 [修复记录](docs/reviews/DOC_REPAIR_2026-12-14.md)；独立审查原文存于项目外部档案
+- V Gate 审查发现与修复。 [实现与回归记录](docs/PROGRESS.md#v-gate-实现与验收)；模型/Agent 审查（独立于实现者）与审查原文存于项目外部档案，不在仓库内
+- 文档一致性。 [修复记录](docs/reviews/DOC_REPAIR_2026-12-14.md)；模型/Agent 审查（独立于实现者）原文存于项目外部档案
 
 规范文档以英文为准。只有规格提供了中文译本；域规定与策略 Schema 仅以英文发布。
 
 ## 项目状态
 
-首个真实 fixture 在非空 NTFS 工作区完成 `capture → compare → classify → report`。独立审查覆盖该 fixture 及实测的错误路径。 [审查结论](docs/reviews/FIRST_FIXTURE_REVIEW.md)
+首个真实 fixture 在非空 NTFS 工作区完成 `capture → compare → classify → report`。模型/Agent 审查（独立于实现者）覆盖该 fixture 及实测的错误路径，证据等级为历史存档。 [审查结论](docs/reviews/FIRST_FIXTURE_REVIEW.md)
+
+## 证据状态
+
+项目在[进度记录](docs/PROGRESS.md)中使用三档证据等级。**当前可复算**表示按仓库内命令和材料即可重跑；**历史存档**表示原始记录或副本可取得，但当前仓库不能独立复算历史运行；**不可核验声明**表示当前只有文字或元数据。
+
+2026-12-14 的历史复跑依赖仓库外的 `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py` 及快照目录，详细表格记录了这些依赖。GitHub Actions `Windows CI #1` 保持为不可核验声明，因为云端日志接口返回 HTTP 403，JUnit 接口返回 HTTP 401。
+
+2026-12-15 在拆分可移植测试后的 Windows 实跑属于当前可复算。可移植模块 3 项通过，定向选择 77 项通过、1 项跳过，相关模块 198 项通过、1 项跳过，全量 217 项通过、1 项跳过。唯一跳过来自真实符号链接创建返回 `WinError 1314`。
 
 已实现：
 
@@ -165,7 +173,7 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 
 ## 测试与 CI
 
-安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。在其他平台上，pytest 跳过 Windows 适配器用例并运行 Manifest 比较等可移植测试。Windows CI 在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。公开运行页可查看任务状态及产物列表，详细日志与产物下载需要登录 GitHub。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+安装项目的测试依赖后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`。采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。可移植的适配器检查位于 `tests/test_fs_adapter_portable.py`。本仓库尚未验证非 Windows 执行。Windows CI 工作流配置为在 `windows-2025` 和 Python 3.11 x64 上运行相同的测试套件，并保留 JUnit XML。公开运行页可查看任务状态及产物列表，详细日志与产物下载需要登录 GitHub。 [Windows CI 运行记录](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
 ## 许可证
 

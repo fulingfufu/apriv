@@ -112,9 +112,9 @@ Neither implies the other. C3 with I1 does not resist a host-level adversary, an
 
 `UNKNOWN` is not `PASS`. A system is never declared recovered because verification was incomplete.
 
-## A result a third party can recompute
+## Reproducible results as a project goal
 
-APRIV reports are intended to be reproducible offline by someone who trusts neither the Agent nor the rollback mechanism. That requires the question itself to be fixed: manifest schema, path encoding and ordering, treatment of empty directories and symbolic links, ignore rules, hash algorithm and canonical serialization, and how a report references a baseline.
+APRIV reports are designed for offline recomputation from fixed inputs. That requires the question itself to be fixed: manifest schema, path encoding and ordering, treatment of empty directories and symbolic links, ignore rules, hash algorithm and canonical serialization, and how a report references a baseline.
 
 Those are defined in [docs/MANIFEST.md](docs/MANIFEST.md) for the first supported domain, a workspace file system.
 
@@ -132,16 +132,24 @@ APRIV is not a file comparison tool. It is an attempt to specify the structured,
 - [docs/POLICY.md](docs/POLICY.md) — `apriv-policy/0.1` and its default policy instance
 - [docs/PROGRESS.md](docs/PROGRESS.md) — current development status: what is implemented, what is not, and where work resumes
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) — development principles and the current MVP scope (governs when other documents conflict)
-- [Independent fixture review](docs/reviews/FIRST_FIXTURE_REVIEW.md) — evidence and findings for the first real diagnostic fixture
+- [Model/Agent fixture review (independent of the implementer)](docs/reviews/FIRST_FIXTURE_REVIEW.md) — evidence and findings for the first real diagnostic fixture
 - [CI implementation report](docs/reviews/CI_IMPLEMENTATION_REPORT.md) — local results and the first GitHub Actions run
-- V Gate findings and repairs. [Implementation and regression records](docs/PROGRESS.md#v-gate-实现与验收) — the independent audit and the review originals are held in the project archive outside this repository
-- Documentation consistency. [Repair record](docs/reviews/DOC_REPAIR_2026-12-14.md) — the independent review original is held in the project archive
+- V Gate findings and repairs. [Implementation and regression records](docs/PROGRESS.md#v-gate-实现与验收) — the model/Agent review (independent of the implementer) and review originals are held in the project archive outside this repository
+- Documentation consistency. [Repair record](docs/reviews/DOC_REPAIR_2026-12-14.md) — the model/Agent review (independent of the implementer) is held in the project archive
 
 The normative documents are English. `SPEC.zh-CN.md` is the only translation; the domain profile and the policy schema are published in English only.
 
 ## Project status
 
-The first real fixture completes `capture → compare → classify → report` on a non-empty NTFS workspace. The independent review covers that fixture and the observed error paths. [Review findings](docs/reviews/FIRST_FIXTURE_REVIEW.md)
+The first real fixture completes `capture → compare → classify → report` on a non-empty NTFS workspace. The model/Agent review (independent of the implementer) covers that fixture and the observed error paths. Its evidence level is Historical archive. [Review findings](docs/reviews/FIRST_FIXTURE_REVIEW.md)
+
+## Evidence status
+
+The project uses three evidence levels in [the progress record](docs/PROGRESS.md). **Current reproducible** means the repository commands and materials can rerun the statement. **Historical archive** means the original record or a copy is available, while the current repository cannot reproduce the historical run by itself. **Unverifiable claim** means only text or metadata is currently available.
+
+The 2026-12-14 historical replay depended on `C:\Temp\apriv-targeted-20261214-fc1fecf1\replay.py` and snapshot directories outside the repository. The detailed table records those dependencies. GitHub Actions `Windows CI #1` remains an Unverifiable claim because the cloud log endpoint returned HTTP 403 and the JUnit endpoint returned HTTP 401.
+
+The 2026-12-15 Windows run after the portable-test split is Current reproducible. The portable module passed 3 tests, the targeted selection passed 77 with 1 skip, the related modules passed 198 with 1 skip, and the full suite passed 217 with 1 skip. The only skip was real symbolic-link creation returning `WinError 1314`.
 
 Implemented:
 
@@ -165,7 +173,7 @@ Absent by design, outside the current scope (do not read these as pending work):
 
 ## Tests and CI
 
-From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Capture and verification fixtures require Windows and a local NTFS test temporary directory. On other platforms pytest skips the Windows adapter tests and runs portable tests such as Manifest comparison. Windows CI runs the same suite on `windows-2025` with Python 3.11 x64 and retains JUnit XML. The public run page shows the job status and artifact listing. GitHub requires sign-in for detailed logs and artifact downloads. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
+From the repository root, run `.\.venv\Scripts\python.exe -m pytest -q` with the test extra installed. Capture and verification fixtures require Windows and a local NTFS test temporary directory. The portable adapter checks are in `tests/test_fs_adapter_portable.py`. Non-Windows execution has not been validated in this repository. The Windows CI workflow is configured to run the same suite on `windows-2025` with Python 3.11 x64 and retain JUnit XML. The public run page shows the job status and artifact listing. GitHub requires sign-in for detailed logs and artifact downloads. [Windows CI runs](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml)
 
 ## License
 
