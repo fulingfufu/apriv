@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
 from . import __version__
 from .baseline import BaselineCandidate
 from .canonical import canonical_bytes, sha256_prefixed
-from .classify import Classification
+from .classify import Classification, T_FIXED_REASON_ORDER
 from .compare import V_REASON_ORDER, Comparison, ManifestCheck
 from .fs_adapter import utc_timestamp
 from .models import CaptureResult
+from .policy import fields_relied_on, policy_relaxations, policy_report_fields
 
 
 def _manifest_reference(manifest: ManifestCheck | None) -> dict[str, str | None]:
@@ -22,6 +24,57 @@ def _manifest_reference(manifest: ManifestCheck | None) -> dict[str, str | None]
         "root_hash": manifest.declared_root_hash if manifest is not None else None,
         "scope_hash": manifest.scope_digest if manifest is not None else None,
     }
+
+
+_POLICY_DIGEST_FALLBACK_LIMITATION = (
+    "policy_digest fallback: the policy contains a value that apriv-canon/0.1 cannot "
+    "serialize (such as a JSON float); policy_digest uses non-canonical JSON serialization "
+    "and is not independently reproducible under POLICY.md section 6."
+)
+
+
+def _policy_digest(policy: Any) -> tuple[str, bool]:
+    try:
+        return sha256_prefixed(canonical_bytes(policy)), False
+    except ValueError:
+        # Invalid policy documents can contain a JSON float, which
+        # apriv-canon/0.1 does not encode. Preserve a deterministic real
+        # digest of the submitted value and disclose the fallback.
+        serialized = json.dumps(
+            policy, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        return sha256_prefixed(serialized.encode("utf-8")), True
+
+
+def _policy_limitations(
+    policy: Any,
+    *,
+    valid: bool,
+    source_path: str | None,
+    digest_fallback: bool = False,
+) -> list[str]:
+    if valid and source_path is None:
+        return ["Built-in default. The installation's write boundary is unknown."]
+    notes: list[str] = []
+    if source_path is not None:
+        notes.append(f"Policy instance loaded from {source_path}.")
+        notes.append(
+            "That path is writable by the evaluated party, so the instance could have "
+            "been changed between definition and use."
+        )
+    if not valid:
+        _, substituted = policy_report_fields(policy, valid=False)
+        notes.extend(
+            f"substituted: {field} (original value missing or invalid)"
+            for field in substituted
+        )
+        if not substituted:
+            notes.append("substituted: none (all policy metadata fields copied verbatim)")
+    else:
+        notes.extend(policy_relaxations(policy))
+    if digest_fallback:
+        notes.append(_POLICY_DIGEST_FALLBACK_LIMITATION)
+    return notes
 
 
 def build_report(
@@ -35,7 +88,9 @@ def build_report(
     observed: ManifestCheck | None,
     comparison: Comparison | None,
     classification: Classification,
-    policy: dict[str, Any],
+    policy: Any,
+    policy_valid: bool = True,
+    policy_source_path: str | None = None,
     invocation_component: str | None = None,
 ) -> dict[str, Any]:
     record = saved.record
@@ -73,9 +128,17 @@ def build_report(
             "P-class reasons describe unmet requirements for PASS only."
         )
     else:
-        comparison_note = (
-            "The join evaluated captured entries. T-class reasons in result_reasons prevent a trusted recovery verdict."
+        has_t_reason = any(
+            reason in T_FIXED_REASON_ORDER
+            or reason.startswith("baseline_dimension:")
+            for reason in classification.reasons
         )
+        if has_t_reason:
+            comparison_note = (
+                "The join evaluated captured entries. T-class reasons in result_reasons prevent a trusted recovery verdict."
+            )
+        else:
+            comparison_note = "The join evaluated captured entries."
     limitations = list(dict.fromkeys([
         *(record["limitations"] if saved.record_error is None else ()),
         *(observation.limitations if observation is not None else ()),
@@ -109,6 +172,7 @@ def build_report(
                 "The saved baseline declares a schema or domain incompatible with the adapter's expected profile."
             )
 
+    policy_digest, digest_fallback = _policy_digest(policy)
     return {
         "report_schema": "apriv-report/0.1",
         "report_id": "vr-" + uuid.uuid4().hex,
@@ -141,14 +205,15 @@ def build_report(
             ],
         },
         "policy": {
-            **{key: policy[key] for key in ("policy_id", "version", "author", "author_relation")},
-            "policy_digest": sha256_prefixed(canonical_bytes(policy)),
-            "fields_relied_on": [
-                "allow_unsigned_baseline", "hash_algorithms", "min_control_level", "min_isolation_level",
-                "require_protected_integrity_reference", "require_quiescent", "require_recovery_point",
-                "required_baseline_dimensions",
-            ],
-            "limitations": ["Built-in default. The installation's write boundary is unknown."],
+            **policy_report_fields(policy, valid=policy_valid)[0],
+            "policy_digest": policy_digest,
+            "fields_relied_on": fields_relied_on(
+                custom=policy_source_path is not None, valid=policy_valid,
+            ),
+            "limitations": _policy_limitations(
+                policy, valid=policy_valid, source_path=policy_source_path,
+                digest_fallback=digest_fallback,
+            ),
         },
         "baseline": {
             "baseline_id": saved.selected_id,
@@ -182,6 +247,6 @@ def build_report(
         "metadata_shortcut": {"used": False, "declared_assumption": None, "measured_false_negative": None},
         "limitations": limitations,
         "result": classification.result,
-        "result_reason": classification.reasons[0],
+        "result_reason": classification.reasons[0] if classification.reasons else None,
         "result_reasons": classification.reasons,
     }

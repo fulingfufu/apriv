@@ -61,9 +61,26 @@ def build_parser() -> argparse.ArgumentParser:
     capture.add_argument("--ignore", action="append", default=[], metavar="GLOB", help="glob-v1 exclusion; repeatable")
     capture.add_argument("--time-source-identity", default="Windows system clock")
 
-    verify = commands.add_parser("verify", help="compare a workspace against a saved baseline")
+    verify = commands.add_parser(
+        "verify",
+        help="compare a workspace against a saved baseline",
+        description=(
+            "Compare a workspace against a saved baseline. Without --policy the built-in "
+            "apriv-default policy is used. Exit 0: PASS (reserved; not currently reachable); "
+            "Exit 2: UNKNOWN report; Exit 3: DRIFT report; Exit 1: operational failure "
+            "with empty stdout."
+        ),
+    )
     verify.add_argument("--root", required=True, help="workspace root directory to scan")
     verify.add_argument("--baseline", required=True, metavar="RECORD", help="saved baseline record.json")
+    verify.add_argument(
+        "--policy",
+        metavar="FILE",
+        help=(
+            "custom apriv-policy/0.1 JSON file; unreadable or invalid JSON is an "
+            "operational error, while JSON violating POLICY.md section 3 yields invalid_policy"
+        ),
+    )
 
     validate = commands.add_parser(
         "validate-report",
@@ -109,14 +126,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             report = verify_workspace(
                 root=args.root, record_path=args.baseline, identity=_default_identity(),
-                invocation_component="apriv-cli",
+                invocation_component="apriv-cli", policy_path=args.policy,
             )
         except (AprivError, OSError, ValueError) as exc:
             print(f"apriv verify: error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(report, sort_keys=True, separators=(",", ":")))
-        # The implemented verification paths report UNKNOWN, including the V gate.
-        return 2
+        if report["result"] == "DRIFT":
+            return 3
+        if report["result"] == "UNKNOWN":
+            return 2
+        return 0
     try:
         result = create_baseline(
             root=args.root,

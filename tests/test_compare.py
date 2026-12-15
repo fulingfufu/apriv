@@ -12,7 +12,7 @@ from apriv.compare import (
     Comparison, baseline_precheck_blockers, compare_manifests, comparison_blockers, inspect_manifest,
 )
 from apriv.manifest import build_manifest
-from apriv.models import AprivError, ComparisonError
+from apriv.models import ComparisonError
 from apriv.policy import default_policy
 
 
@@ -75,6 +75,17 @@ def test_default_verdict_is_diagnostic_for_every_join_outcome(different: bool, g
     gap_reasons = ["coverage_gap"] if gap else []
     assert verdict.reasons == assessment.trust_reasons + gap_reasons + assessment.pass_reasons
 
-    # Exercise the unimplemented branch directly without changing the policy.
-    with pytest.raises(AprivError, match="trusted verdict"):
-        classify_default(comparison, PolicyAssessment([], [], {}), v_reasons=set())
+    # The T-free branches follow the MANIFEST section 10.3 table and PASS gate.
+    empty = PolicyAssessment([], [], {})
+    if different:
+        verdict = classify_default(comparison, empty, v_reasons=set())
+        assert (verdict.result, verdict.diagnostic_only) == ("DRIFT", False)
+        assert verdict.reasons == gap_reasons
+    elif gap:
+        verdict = classify_default(comparison, empty, v_reasons=set())
+        assert (verdict.result, verdict.diagnostic_only, verdict.reasons) == (
+            "UNKNOWN", False, ["coverage_gap"],
+        )
+    else:
+        verdict = classify_default(comparison, empty, v_reasons=set())
+        assert (verdict.result, verdict.diagnostic_only, verdict.reasons) == ("PASS", False, [])
