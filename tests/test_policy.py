@@ -17,13 +17,16 @@ from apriv.policy import (
     PolicyFileError,
     PolicyValidationError,
     default_policy,
+    fields_relied_on,
     load_policy,
+    policy_relaxations,
     validate_policy,
 )
 from apriv.report import _policy_digest, _policy_limitations
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_DRIFT = ROOT / "examples" / "policies" / "local-drift.json"
+LOCAL_PASS = ROOT / "examples" / "policies" / "local-pass.json"
 POLICY_DOC = ROOT / "docs" / "POLICY.md"
 
 
@@ -31,10 +34,14 @@ def _policy() -> dict[str, Any]:
     return copy.deepcopy(default_policy())
 
 
+def _local_pass() -> dict[str, Any]:
+    return json.loads(LOCAL_PASS.read_text(encoding="utf-8"))
+
+
 def _policy_doc_examples() -> list[dict[str, Any]]:
     text = POLICY_DOC.read_text(encoding="utf-8")
     blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.DOTALL)
-    return [json.loads(block) for block in blocks[:3]]
+    return [json.loads(block) for block in blocks]
 
 
 def _invalid(mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
@@ -45,10 +52,11 @@ def _invalid(mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
 
 def test_default_policy_matches_policy_doc_and_examples_validate() -> None:
     examples = _policy_doc_examples()
-    assert len(examples) == 3
+    assert len(examples) == 4
     assert examples[0] == default_policy()
     for example in examples:
         assert validate_policy(example) == example
+    assert examples[3] == _local_pass()
 
     local = json.loads(LOCAL_DRIFT.read_text(encoding="utf-8"))
     assert validate_policy(local) == local
@@ -125,6 +133,61 @@ def test_valid_policy_accepts_empty_and_subset_dimensions_and_positive_window() 
     policy["required_baseline_dimensions"] = ["integrity", "isolation", "freshness"]
     policy["freshness_window_seconds"] = 3600
     validate_policy(policy)
+
+
+def test_valid_02_policy_and_local_pass_load() -> None:
+    local_pass = _local_pass()
+    assert local_pass["schema"] == "apriv-policy/0.2"
+    assert local_pass["require_substantiated_independence"] is False
+    assert validate_policy(local_pass) == local_pass
+    assert load_policy(LOCAL_PASS) == local_pass
+
+    policy = copy.deepcopy(local_pass)
+    policy["require_substantiated_independence"] = True
+    assert validate_policy(policy) == policy
+
+    readme = POLICY_DOC.read_text(encoding="utf-8")
+    assert '"schema": "apriv-policy/0.2"' in readme
+    assert "require_substantiated_independence" in readme
+
+
+@pytest.mark.parametrize("mutator", [
+    pytest.param(lambda p: p.pop("require_substantiated_independence"), id="missing"),
+    pytest.param(lambda p: p.__setitem__("require_substantiated_independence", "false"), id="string"),
+    pytest.param(lambda p: p.__setitem__("require_substantiated_independence", None), id="null"),
+    pytest.param(lambda p: p.__setitem__("require_substantiated_independence", 0), id="int-zero"),
+    pytest.param(lambda p: p.__setitem__("require_substantiated_independence", 1), id="int-one"),
+])
+def test_validate_02_requires_boolean_independence_field(
+    mutator: Callable[[dict[str, Any]], None],
+) -> None:
+    policy = _local_pass()
+    mutator(policy)
+    with pytest.raises(PolicyValidationError):
+        validate_policy(policy)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_01_rejects_new_02_field_as_unknown(value: bool) -> None:
+    policy = _policy()
+    policy["require_substantiated_independence"] = value
+    with pytest.raises(PolicyValidationError):
+        validate_policy(policy)
+
+
+def test_02_otherwise_uses_01_validation_rules() -> None:
+    policy = _local_pass()
+    policy["max_coverage_gaps"] = 1
+    with pytest.raises(PolicyValidationError):
+        validate_policy(policy)
+    policy = _local_pass()
+    policy["future_field"] = 1
+    with pytest.raises(PolicyValidationError):
+        validate_policy(policy)
+    policy = _local_pass()
+    del policy["required_baseline_dimensions"]
+    with pytest.raises(PolicyValidationError):
+        validate_policy(policy)
 
 
 def test_load_policy_valid_and_operational_errors(tmp_path: Path) -> None:
@@ -347,6 +410,82 @@ def test_reason_ordering_covers_all_t_and_p_tokens() -> None:
         "quiescence", "metadata_shortcut",
     ]
     assert order_reasons(reversed(verdict.reasons)) == verdict.reasons
+
+
+def test_local_pass_waives_only_independence_and_can_reach_pass() -> None:
+    policy = _local_pass()
+    assessment = assess_policy(policy, baseline_validated=True)
+    assert assessment.trust_reasons == []
+    assert assessment.pass_reasons == []
+
+    match = classify(Comparison([], []), assessment, v_reasons=set())
+    assert (match.result, match.diagnostic_only, match.reasons) == ("PASS", False, [])
+
+    drift = classify(
+        Comparison([{"kind": "CONTENT_CHANGED"}], []), assessment, v_reasons=set(),
+    )
+    assert (drift.result, drift.diagnostic_only, drift.reasons) == ("DRIFT", False, [])
+
+    gap = classify(
+        Comparison([], [{"kind": "COVERAGE_GAP"}]), assessment, v_reasons=set(),
+    )
+    assert (gap.result, gap.diagnostic_only, gap.reasons) == (
+        "UNKNOWN", False, ["coverage_gap"],
+    )
+
+
+def test_02_true_and_01_keep_control_and_isolation_reasons() -> None:
+    policy = _local_pass()
+    policy["require_substantiated_independence"] = True
+    assessment = assess_policy(policy, baseline_validated=True)
+    assert assessment.pass_reasons == ["control_level", "isolation_level"]
+    match = classify(Comparison([], []), assessment, v_reasons=set())
+    assert (match.result, match.diagnostic_only, match.reasons) == (
+        "UNKNOWN", False, ["control_level", "isolation_level"],
+    )
+
+    policy_01 = json.loads(LOCAL_DRIFT.read_text(encoding="utf-8"))
+    assessment_01 = assess_policy(policy_01, baseline_validated=True)
+    assert "control_level" in assessment_01.pass_reasons
+    assert "isolation_level" in assessment_01.pass_reasons
+
+
+def test_waived_independence_keeps_other_p_and_t_reasons() -> None:
+    policy = _local_pass()
+    policy["require_quiescent"] = True
+    policy["author_relation"] = "evaluated_party"
+    policy["allow_self_authored_pass"] = False
+    assessment = assess_policy(
+        policy, baseline_validated=True, metadata_shortcut_used=True,
+    )
+    assert assessment.pass_reasons == ["policy_provenance", "quiescence", "metadata_shortcut"]
+    assert "control_level" not in assessment.pass_reasons
+    assert "isolation_level" not in assessment.pass_reasons
+
+    policy = _local_pass()
+    policy["require_protected_integrity_reference"] = True
+    assessment = assess_policy(policy, baseline_validated=True)
+    assert assessment.trust_reasons == ["integrity_reference"]
+    verdict = classify(Comparison([], []), assessment, v_reasons=set())
+    assert (verdict.result, verdict.diagnostic_only, verdict.reasons) == (
+        "UNKNOWN", True, ["integrity_reference"],
+    )
+
+
+def test_local_pass_relaxations_and_fields_relied_on() -> None:
+    policy = _local_pass()
+    relaxations = policy_relaxations(policy)
+    fields = [line.split()[1] for line in relaxations]
+    assert fields == sorted(fields, key=str.encode)
+    assert "relaxed: require_substantiated_independence true→false" in relaxations
+
+    fields_01 = fields_relied_on(custom=True, valid=True, schema="apriv-policy/0.1")
+    fields_02 = fields_relied_on(custom=True, valid=True, schema="apriv-policy/0.2")
+    assert fields_01 == fields_relied_on(custom=True, valid=True)
+    assert "require_substantiated_independence" not in fields_01
+    assert fields_02[-1] == "require_substantiated_independence"
+    assert fields_02[:-1] == fields_01
+    assert fields_relied_on(custom=True, valid=False, schema="apriv-policy/0.2") == []
 
 
 def test_table_and_pass_branches_without_t_reasons() -> None:

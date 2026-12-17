@@ -9,8 +9,11 @@ from typing import Any
 
 from .models import AprivError
 
-POLICY_SCHEMA = "apriv-policy/0.1"
-POLICY_FIELDS = (
+POLICY_SCHEMA_V01 = "apriv-policy/0.1"
+POLICY_SCHEMA_V02 = "apriv-policy/0.2"
+POLICY_SCHEMA = POLICY_SCHEMA_V01
+REQUIRE_SUBSTANTIATED_INDEPENDENCE = "require_substantiated_independence"
+POLICY_FIELDS_V01 = (
     "schema",
     "policy_id",
     "version",
@@ -31,6 +34,8 @@ POLICY_FIELDS = (
     "allow_metadata_shortcut",
     "time_source_outside_boundary_required",
 )
+POLICY_FIELDS_V02 = POLICY_FIELDS_V01 + (REQUIRE_SUBSTANTIATED_INDEPENDENCE,)
+POLICY_FIELDS = POLICY_FIELDS_V01
 AUTHOR_FIELDS = ("identity", "kind")
 AUTHOR_KINDS = ("specification", "user", "host", "vendor", "agent", "adapter")
 AUTHOR_RELATIONS = ("outside_evaluated", "host_of_evaluated", "evaluated_party", "unknown")
@@ -106,15 +111,23 @@ def policy_errors(value: Any) -> list[str]:
     if not isinstance(value, dict):
         return ["policy must be a JSON object"]
 
-    missing = [field for field in POLICY_FIELDS if field not in value]
-    extra = sorted(field for field in value if field not in POLICY_FIELDS)
+    schema = value.get("schema")
+    if schema == POLICY_SCHEMA_V01:
+        fields = POLICY_FIELDS_V01
+    elif schema == POLICY_SCHEMA_V02:
+        fields = POLICY_FIELDS_V02
+    else:
+        errors.append(
+            f"schema must be {POLICY_SCHEMA_V01!r} or {POLICY_SCHEMA_V02!r}"
+        )
+        fields = POLICY_FIELDS_V02 if REQUIRE_SUBSTANTIATED_INDEPENDENCE in value else POLICY_FIELDS_V01
+
+    missing = [field for field in fields if field not in value]
+    extra = sorted(field for field in value if field not in fields)
     if missing:
         errors.append(f"missing required field(s): {', '.join(missing)}")
     if extra:
         errors.append(f"unexpected field(s): {', '.join(extra)}")
-
-    if "schema" in value and value["schema"] != POLICY_SCHEMA:
-        errors.append(f"schema must be {POLICY_SCHEMA!r}")
 
     for field in ("policy_id", "version"):
         if field in value and not (isinstance(value[field], str) and value[field]):
@@ -177,6 +190,7 @@ def policy_errors(value: Any) -> list[str]:
         "allow_self_authored_pass",
         "allow_metadata_shortcut",
         "time_source_outside_boundary_required",
+        REQUIRE_SUBSTANTIATED_INDEPENDENCE,
     ):
         if field in value and not isinstance(value[field], bool):
             errors.append(f"{field} must be a boolean")
@@ -296,13 +310,17 @@ def policy_report_fields(document: Any, *, valid: bool) -> tuple[dict[str, Any],
     }, sorted(set(substituted), key=str.encode)
 
 
-def fields_relied_on(*, custom: bool, valid: bool) -> list[str]:
+def fields_relied_on(
+    *, custom: bool, valid: bool, schema: str | None = None,
+) -> list[str]:
     """Fields cited as relied on by a report."""
     if not valid:
         return []
     fields = list(_DEFAULT_FIELDS_RELIED_ON)
     if custom:
         fields.extend(_CUSTOM_ADDITIONAL_FIELDS_RELIED_ON)
+    if schema == POLICY_SCHEMA_V02:
+        fields.append(REQUIRE_SUBSTANTIATED_INDEPENDENCE)
     return fields
 
 
@@ -324,9 +342,10 @@ def policy_relaxations(policy: dict[str, Any]) -> list[str]:
     lines: list[tuple[str, str]] = []
 
     def add(field: str, actual: Any) -> None:
+        default_value = default.get(field, True)
         line = (
             f"relaxed: {field} "
-            f"{_format_policy_value(default[field])}\u2192{_format_policy_value(actual)}"
+            f"{_format_policy_value(default_value)}\u2192{_format_policy_value(actual)}"
         )
         lines.append((field, line))
 
@@ -355,6 +374,12 @@ def policy_relaxations(policy: dict[str, Any]) -> list[str]:
     ):
         if policy[field] != default[field]:
             add(field, policy[field])
+
+    if (
+        policy.get("schema") == POLICY_SCHEMA_V02
+        and policy.get(REQUIRE_SUBSTANTIATED_INDEPENDENCE) is False
+    ):
+        add(REQUIRE_SUBSTANTIATED_INDEPENDENCE, False)
 
     lines.sort(key=lambda item: item[0].encode("utf-8"))
     return [line for _, line in lines]

@@ -143,6 +143,7 @@ def build_report(
         *(record["limitations"] if saved.record_error is None else ()),
         *(observation.limitations if observation is not None else ()),
         "Alternate data streams and hard links are not probed per object.",
+        "File modification times (mtime) are informational fields excluded from the state projection and comparison; changing only mtime does not produce a discrepancy.",
         "No protected expected digest was supplied for the saved baseline. "
         "Read-back validation checks the stored artifacts for internal consistency only.",
         "Selection identifies the reference for comparison. Baseline provenance and relevance "
@@ -208,7 +209,9 @@ def build_report(
             **policy_report_fields(policy, valid=policy_valid)[0],
             "policy_digest": policy_digest,
             "fields_relied_on": fields_relied_on(
-                custom=policy_source_path is not None, valid=policy_valid,
+                custom=policy_source_path is not None,
+                valid=policy_valid,
+                schema=policy.get("schema") if isinstance(policy, dict) else None,
             ),
             "limitations": _policy_limitations(
                 policy, valid=policy_valid, source_path=policy_source_path,

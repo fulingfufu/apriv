@@ -19,10 +19,15 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="requires the Wi
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_DRIFT = ROOT / "examples" / "policies" / "local-drift.json"
+LOCAL_PASS = ROOT / "examples" / "policies" / "local-pass.json"
 POLICY_DOC = ROOT / "docs" / "POLICY.md"
 BEFORE = b"alpha\n"
 AFTER = b"omega\n"
 RELATIVE_PATH = "payload/state.bin"
+MTIME_LIMITATION = (
+    "File modification times (mtime) are informational fields excluded from the state "
+    "projection and comparison; changing only mtime does not produce a discrepancy."
+)
 
 
 def _self_check_policy() -> dict:
@@ -94,6 +99,118 @@ def test_local_drift_changed_file_is_drift_and_validates(
     report_path.write_text(output.out, encoding="utf-8")
     assert main(["validate-report", str(report_path)]) == 0
     assert json.loads(capsys.readouterr().out) == {"valid": True}
+
+
+def test_local_pass_unchanged_file_is_pass_and_validates(
+    baseline_workspace: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    root, _, record = baseline_workspace
+    assert main([
+        "verify", "--root", str(root), "--baseline", str(record),
+        "--policy", str(LOCAL_PASS),
+    ]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert report["result"] == "PASS"
+    assert report["result_reasons"] == []
+    assert report["result_reason"] is None
+    assert report["diagnostic_only"] is False
+    assert report["comparison"] == {"performed": True, "outcome": "MATCH"}
+    assert report["discrepancies"] == []
+    assert report["coverage_gaps"] == []
+    assert report["independence"]["control"]["declared"] == "UNKNOWN"
+    assert report["independence"]["control"]["substantiated"] == "UNKNOWN"
+    assert report["independence"]["isolation"]["declared"] == "UNKNOWN"
+    assert report["independence"]["isolation"]["substantiated"] == "UNKNOWN"
+    local = json.loads(LOCAL_PASS.read_text(encoding="utf-8"))
+    assert report["evidence"]["policy_instance"] == local
+    assert report["policy"]["policy_id"] == "local-pass"
+    assert "require_substantiated_independence" in report["policy"]["fields_relied_on"]
+    assert report["policy"]["limitations"] == [
+        f"Policy instance loaded from {LOCAL_PASS.resolve()}.",
+        "That path is writable by the evaluated party, so the instance could have "
+        "been changed between definition and use.",
+        "relaxed: allow_unsigned_baseline false→true",
+        "relaxed: min_control_level C2→C0",
+        "relaxed: min_isolation_level I1→I0",
+        "relaxed: require_protected_integrity_reference true→false",
+        "relaxed: require_quiescent true→false",
+        "relaxed: require_recovery_point true→false",
+        "relaxed: require_substantiated_independence true→false",
+        "relaxed: required_baseline_dimensions [provenance,capture_context,integrity,completeness,relevance]→[]",
+    ]
+    validate_report(report)
+    report_path = tmp_path / "pass.json"
+    report_path.write_text(output.out, encoding="utf-8")
+    assert main(["validate-report", str(report_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"valid": True}
+
+
+def test_local_pass_changed_file_is_drift_without_reasons(
+    baseline_workspace: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, file, record = baseline_workspace
+    file.write_bytes(AFTER)
+    assert main([
+        "verify", "--root", str(root), "--baseline", str(record),
+        "--policy", str(LOCAL_PASS),
+    ]) == 3
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert report["result"] == "DRIFT"
+    assert report["result_reasons"] == []
+    assert report["result_reason"] is None
+    assert report["diagnostic_only"] is False
+    assert report["comparison"] == {"performed": True, "outcome": "DIFFERENCES"}
+    assert len(report["discrepancies"]) == 1
+    assert report["discrepancies"][0]["kind"] == "CONTENT_CHANGED"
+    validate_report(report)
+
+
+def test_local_pass_with_coverage_gap_is_unknown(
+    baseline_workspace: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str],
+) -> None:
+    import msvcrt
+
+    root, file, record = baseline_workspace
+    with file.open("r+b") as holder:
+        msvcrt.locking(holder.fileno(), msvcrt.LK_NBLCK, len(BEFORE))
+        try:
+            assert main([
+                "verify", "--root", str(root), "--baseline", str(record),
+                "--policy", str(LOCAL_PASS),
+            ]) == 2
+        finally:
+            msvcrt.locking(holder.fileno(), msvcrt.LK_UNLCK, len(BEFORE))
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert report["result"] == "UNKNOWN"
+    assert report["diagnostic_only"] is False
+    assert report["result_reason"] == "coverage_gap"
+    assert report["result_reasons"] == ["coverage_gap"]
+    assert report["comparison"] == {"performed": True, "outcome": "MATCH"}
+    assert len(report["coverage_gaps"]) == 1
+    assert report["coverage_gaps"][0]["kind"] == "COVERAGE_GAP"
+    validate_report(report)
+
+
+def test_default_policy_changed_file_stays_diagnostic_unknown(
+    baseline_workspace: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, file, record = baseline_workspace
+    file.write_bytes(AFTER)
+    assert main(["verify", "--root", str(root), "--baseline", str(record)]) == 2
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert report["result"] == "UNKNOWN"
+    assert report["diagnostic_only"] is True
+    assert report["policy"]["policy_id"] == "apriv-default"
+    validate_report(report)
 
 
 def test_local_drift_unchanged_file_is_unknown_p_gate(
@@ -244,6 +361,46 @@ def test_malformed_policy_file_is_operational_error(
     assert "policy" in output.err
 
 
+def test_normal_reports_disclose_mtime_and_validate_for_all_outcomes(
+    baseline_workspace: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, file, record = baseline_workspace
+
+    # PASS (local-pass, unchanged)
+    assert main([
+        "verify", "--root", str(root), "--baseline", str(record),
+        "--policy", str(LOCAL_PASS),
+    ]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    pass_report = json.loads(output.out)
+    assert pass_report["result"] == "PASS"
+    assert MTIME_LIMITATION in pass_report["limitations"]
+    validate_report(pass_report)
+
+    # DRIFT (local-drift, changed)
+    file.write_bytes(AFTER)
+    assert main([
+        "verify", "--root", str(root), "--baseline", str(record),
+        "--policy", str(LOCAL_DRIFT),
+    ]) == 3
+    output = capsys.readouterr()
+    assert output.err == ""
+    drift_report = json.loads(output.out)
+    assert drift_report["result"] == "DRIFT"
+    assert MTIME_LIMITATION in drift_report["limitations"]
+    validate_report(drift_report)
+
+    # UNKNOWN (built-in default, changed)
+    assert main(["verify", "--root", str(root), "--baseline", str(record)]) == 2
+    output = capsys.readouterr()
+    assert output.err == ""
+    unknown_report = json.loads(output.out)
+    assert unknown_report["result"] == "UNKNOWN"
+    assert MTIME_LIMITATION in unknown_report["limitations"]
+    validate_report(unknown_report)
+
+
 def test_default_policy_report_is_unchanged_without_policy_option(
     baseline_workspace: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -288,3 +445,6 @@ def test_verify_help_documents_policy_and_exit_codes(capsys: pytest.CaptureFixtu
     assert "DRIFT" in output and "Exit 3" in output
     assert "UNKNOWN" in output and "Exit 2" in output
     assert "PASS" in output and "Exit 0" in output
+    assert "not currently reachable" not in output
+    assert "local-pass.json" in output
+    assert "independence substantiation" in output

@@ -7,7 +7,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-APRIV 0.1.0 is in early implementation. It can capture a Windows/NTFS baseline and compare it with a fresh scan under the built-in default policy, producing diagnostic `UNKNOWN` reports; `verify --policy FILE` can load a custom policy, and an explicitly relaxed policy can produce `DRIFT`. [Project status](docs/PROGRESS.md)
+APRIV 0.1.0 is in early implementation. It can capture a Windows/NTFS baseline and compare it with a fresh scan under the built-in default policy, producing diagnostic `UNKNOWN` reports; `verify --policy FILE` can load a custom policy, an explicitly relaxed policy can produce `DRIFT`, and a policy that waives independence substantiation can produce `PASS`. [Project status](docs/PROGRESS.md)
 
 ---
 ## Quick start
@@ -54,7 +54,7 @@ $ReportPath
 | `capture` | `0` | Baseline saved and read back. Its trust status is `not_evaluated`. |
 | `validate-report` | `0` | Valid report. Stdout is `{"valid":true}`. |
 | `capture`, `verify`, or `validate-report` | `1` | Operational failure. See stderr; stdout is empty. For `validate-report` this includes an unreadable file or invalid JSON input. |
-| `verify` | `0` | Reserved for a `PASS` report; not reachable in version 0.1.0. |
+| `verify` | `0` | Stdout contains a `PASS` report (for example with `--policy examples/policies/local-pass.json` on an unchanged workspace). |
 | `verify` | `2` | Stdout contains an `UNKNOWN` report. A blocked comparison has `comparison.outcome: NOT_PERFORMED`. |
 | `verify` | `3` | Stdout contains a `DRIFT` report. |
 | `validate-report` | `2` | Report violates `apriv-report/0.1`. Stdout is `{"valid":false,"errors":[...]}`. |
@@ -75,6 +75,38 @@ $DriftReport | Select-Object result, result_reasons, diagnostic_only, @{n='polic
 ```
 
 The report's `policy.limitations` names the source file, discloses that the policy file is writable by the evaluated party and could have been changed between definition and use, and lists every relaxation in byte order of the field name: `relaxed: allow_unsigned_baseline false→true`, `relaxed: require_protected_integrity_reference true→false`, `relaxed: require_recovery_point true→false`, and `relaxed: required_baseline_dimensions [provenance,capture_context,integrity,completeness,relevance]→[]`. A malformed policy JSON exits `1`; a valid JSON policy that violates POLICY §3 yields `UNKNOWN` with `invalid_policy`.
+
+### Git workspaces
+
+For a Git workspace, capture with `--ignore ".git/"` (a trailing `/` excludes that directory and all descendants under `glob-v1`; see [docs/MANIFEST.md](docs/MANIFEST.md) §7). Otherwise ordinary Git activity changes internal `.git` files and produces many discrepancies inside `.git`: in the 2026-12-17 field trial (scenario B, `F:\APRIV-archive\field-trial-20261217.md`), one empty `git commit` produced 502 discrepancies, all inside `.git`, making the report unusable for judging workspace rollback. Complete example:
+
+```powershell
+$Policy = Join-Path (Get-Location) "examples\policies\local-drift.json"
+$Capture = & $Python -m apriv capture --root $Root --store $Store `
+    --root-id ws-demo --recovery-point-id rp-demo --ignore ".git/"
+if ($LASTEXITCODE -ne 0) { throw "capture exited with $LASTEXITCODE" }
+$Baseline = $Capture | ConvertFrom-Json
+$Verify = & $Python -m apriv verify --root $Root --baseline $Baseline.record_path --policy $Policy
+```
+
+`git checkout -- .` restores tracked modifications and deletions but does not remove untracked files, a rename target left on disk, or empty directories; these appear as `RESIDUAL` discrepancies in the report. Use `git clean -fd` to remove them for a complete rollback.
+
+### For yourself: getting PASS with local-pass
+
+`examples/policies/local-pass.json` is an `apriv-policy/0.2` instance with `require_substantiated_independence: false`, `required_baseline_dimensions: []`, `require_quiescent: false`, `min_control_level: C0`, `min_isolation_level: I0`, and the other explicit relaxations shown by its `policy.limitations`. It is a self-assessment policy, not third-party assurance; the report still records both independence axes as `UNKNOWN`.
+
+On an unchanged workspace (for the quick-start example, restore `payload/state.bin` to `alpha\n` or capture a fresh baseline), this command yields `PASS` with exit code `0` and empty `result_reasons`:
+
+```powershell
+$Policy = Join-Path (Get-Location) "examples\policies\local-pass.json"
+$Pass = & $Python -m apriv verify --root $Root --baseline $Baseline.record_path --policy $Policy
+$PassExit = $LASTEXITCODE
+if ($PassExit -ne 0 -or -not $Pass) { throw "verify exited with $PassExit without a PASS report" }
+$PassReport = $Pass | ConvertFrom-Json
+$PassReport | Select-Object result, result_reasons, result_reason, diagnostic_only, @{n='policy_id';e={$_.policy.policy_id}}, @{n='policy_limitations';e={$_.policy.limitations}}
+```
+
+Expected: `result=PASS`, `result_reasons=[]`, `result_reason=null`, `diagnostic_only=false`, exit `0`. After changing `payload/state.bin` (for example to `omega\n`), the same command yields `DRIFT` with exit code `3` and `result_reasons=[]`. Any coverage gap still blocks `PASS` and yields `UNKNOWN`.
 
 ## The problem
 AI Agents modify files, databases, configurations, and external resources while executing tasks. When an Agent makes a mistake, a rollback mechanism may attempt to return the system to an earlier state.
@@ -135,15 +167,15 @@ APRIV is not a file comparison tool. It is an attempt to specify the structured,
 - [docs/SPEC.md](docs/SPEC.md) — specification 0.1.0, normative (English)
 - [docs/SPEC.zh-CN.md](docs/SPEC.zh-CN.md) — Chinese translation of the specification, not normative
 - [docs/MANIFEST.md](docs/MANIFEST.md) — workspace file-system domain profile: manifest schema, projection and root hash, implicit invariant set, comparison, report schema, conformance vectors
-- [docs/POLICY.md](docs/POLICY.md) — `apriv-policy/0.1` and its default policy instance
+- [docs/POLICY.md](docs/POLICY.md) — `apriv-policy/0.1`/`0.2` and the default policy instance
 - [docs/PROGRESS.md](docs/PROGRESS.md) — current development status: what is implemented, what is not, and where work resumes
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) — development principles and the current MVP scope (governs when other documents conflict)
 - Historical review records are in [docs/reviews/](docs/reviews/)
 
 The normative documents are English. `SPEC.zh-CN.md` is the only translation; the domain profile and the policy schema are published in English only.
 ## Project status
-APRIV 0.1.0 is in early MVP implementation: `capture → compare → classify → report` works on a real NTFS workspace. The built-in default Policy produces diagnostic `UNKNOWN` reports; `verify --policy FILE` loads a custom Policy, and an explicitly relaxed Policy can produce `DRIFT` (exit code 3).
-Trusted `PASS`, the full conformance suite, independent review, and formal acceptance remain pending. See [docs/PROGRESS.md](docs/PROGRESS.md).
+APRIV 0.1.0 is in early MVP implementation: `capture → compare → classify → report` works on a real NTFS workspace. The built-in default Policy produces diagnostic `UNKNOWN` reports; `verify --policy FILE` loads a custom Policy, explicitly relaxed Policy instances can produce `DRIFT` (exit code 3), and `examples/policies/local-pass.json` can produce `PASS` (exit code 0) when the policy waives independence substantiation.
+The full conformance suite, independent review, and formal acceptance remain pending; the assurance required for `PASS` is selected by the cited Policy. See [docs/PROGRESS.md](docs/PROGRESS.md).
 ## Tests and CI
 Install the test extra (`pip install ".[test]"`) and run `.\.venv\Scripts\python.exe -m pytest -q` from the repository root; capture and verification fixtures require Windows and a local NTFS temporary directory.
 [Windows CI](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml) · [Ubuntu CI](https://github.com/fulingfufu/apriv/actions/workflows/ubuntu-ci.yml)

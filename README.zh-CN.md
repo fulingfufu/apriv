@@ -7,7 +7,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-APRIV 0.1.0 处于早期实现阶段。它能在 Windows/NTFS 上采集基线，并用内置默认 Policy 比较当前工作区，生成诊断性 `UNKNOWN` 报告；`verify --policy FILE` 可加载自定义 Policy，显式宽松 Policy 可产出 `DRIFT`。 [项目状态](docs/PROGRESS.md)
+APRIV 0.1.0 处于早期实现阶段。它能在 Windows/NTFS 上采集基线，并用内置默认 Policy 比较当前工作区，生成诊断性 `UNKNOWN` 报告；`verify --policy FILE` 可加载自定义 Policy，显式宽松 Policy 可产出 `DRIFT`，放弃独立性 substantiation 的 Policy 可产出 `PASS`。 [项目状态](docs/PROGRESS.md)
 
 ---
 ## 快速开始
@@ -54,7 +54,7 @@ $ReportPath
 | `capture` | `0` | 基线保存并读回成功，信任状态为 `not_evaluated`。 |
 | `validate-report` | `0` | 报告合法。stdout 为 `{"valid":true}`。 |
 | `capture`、`verify` 或 `validate-report` | `1` | 整体操作失败。错误写入 stderr，stdout 为空；`validate-report` 的文件不可读或非合法 JSON 输入也走此出口。 |
-| `verify` | `0` | 预留用于 `PASS` 报告；0.1.0 当前走不到。 |
+| `verify` | `0` | stdout 已输出 `PASS` 报告（例如在未改动的工作区使用 `--policy examples/policies/local-pass.json`）。 |
 | `verify` | `2` | stdout 已输出 `UNKNOWN` 报告。比较前置条件失败时，`comparison.outcome` 为 `NOT_PERFORMED`。 |
 | `verify` | `3` | stdout 已输出 `DRIFT` 报告。 |
 | `validate-report` | `2` | 报告违反 `apriv-report/0.1`。stdout 为 `{"valid":false,"errors":[...]}`。 |
@@ -75,6 +75,38 @@ $DriftReport | Select-Object result, result_reasons, diagnostic_only, @{n='polic
 ```
 
 报告的 `policy.limitations` 会写明来源文件，披露该 policy 文件位于评估方可写路径且可能在定义与使用之间被修改，并按字段名字节序逐项列出所有放宽：`relaxed: allow_unsigned_baseline false→true`、`relaxed: require_protected_integrity_reference true→false`、`relaxed: require_recovery_point true→false`、`relaxed: required_baseline_dimensions [provenance,capture_context,integrity,completeness,relevance]→[]`。损坏的 policy JSON 退出 `1`；合法 JSON 但违反 POLICY §3 的 policy 产生带 `invalid_policy` 的 `UNKNOWN`。
+
+### Git 工作区
+
+对 Git 工作区执行 capture 时应加 `--ignore ".git/"`（末尾 `/` 在 `glob-v1` 下排除该目录及其所有后代；见 [docs/MANIFEST.md](docs/MANIFEST.md) 第 7 节）。否则普通 Git 操作会改动 `.git` 内部文件，在 `.git` 内产生大量 discrepancy：2026-12-17 现场试验（场景 B，`F:\APRIV-archive\field-trial-20261217.md`）中，一次空的 `git commit` 产生 502 条 discrepancy，全部位于 `.git` 内，报告无法用于判断工作区回滚是否干净。完整示例命令：
+
+```powershell
+$Policy = Join-Path (Get-Location) "examples\policies\local-drift.json"
+$Capture = & $Python -m apriv capture --root $Root --store $Store `
+    --root-id ws-demo --recovery-point-id rp-demo --ignore ".git/"
+if ($LASTEXITCODE -ne 0) { throw "capture exited with $LASTEXITCODE" }
+$Baseline = $Capture | ConvertFrom-Json
+$Verify = & $Python -m apriv verify --root $Root --baseline $Baseline.record_path --policy $Policy
+```
+
+`git checkout -- .` 会恢复已跟踪文件的修改和删除，但不会清理未跟踪文件、留在磁盘上的重命名目标和空目录；这些会在报告中以 `RESIDUAL` discrepancy 出现。需要彻底回滚时应使用 `git clean -fd` 清理它们。
+
+### 自己用：用 local-pass 得到 PASS
+
+`examples/policies/local-pass.json` 是一个 `apriv-policy/0.2` 实例，设置 `require_substantiated_independence: false`、`required_baseline_dimensions: []`、`require_quiescent: false`、`min_control_level: C0`、`min_isolation_level: I0`，其余放宽项见其 `policy.limitations`。它是自我评估 Policy，不构成第三方保证；报告仍把控制与隔离两条轴记为 `UNKNOWN`。
+
+在未改动的工作区上（对快速开始示例，将 `payload/state.bin` 恢复为 `alpha\n` 或重新采集基线），以下命令产出 `PASS`、退出码 `0`，且 `result_reasons` 为空：
+
+```powershell
+$Policy = Join-Path (Get-Location) "examples\policies\local-pass.json"
+$Pass = & $Python -m apriv verify --root $Root --baseline $Baseline.record_path --policy $Policy
+$PassExit = $LASTEXITCODE
+if ($PassExit -ne 0 -or -not $Pass) { throw "verify exited with $PassExit without a PASS report" }
+$PassReport = $Pass | ConvertFrom-Json
+$PassReport | Select-Object result, result_reasons, result_reason, diagnostic_only, @{n='policy_id';e={$_.policy.policy_id}}, @{n='policy_limitations';e={$_.policy.limitations}}
+```
+
+预期：`result=PASS`、`result_reasons=[]`、`result_reason=null`、`diagnostic_only=false`、退出码 `0`。修改 `payload/state.bin`（例如改为 `omega\n`）后，同一命令产出 `DRIFT`、退出码 `3`、`result_reasons=[]`。任何覆盖缺口仍会阻止 `PASS` 并产生 `UNKNOWN`。
 
 ## 问题背景
 AI Agent 在执行任务时会修改文件、数据库、配置和外部资源。当 Agent 出错时，回滚机制可能尝试把系统恢复到较早的状态。
@@ -135,15 +167,15 @@ APRIV 不是文件比较工具。它试图规定的是：对外部提出的一�
 - [docs/SPEC.md](docs/SPEC.md) —— 0.1.0 规格，规范版本（英文）
 - [docs/SPEC.zh-CN.md](docs/SPEC.zh-CN.md) —— 规格的中文译本，非规范版本
 - [docs/MANIFEST.md](docs/MANIFEST.md) —— 工作区文件系统域规定：清单 Schema、投影与根哈希、隐式不变量集合、比对、报告 Schema、一致性向量
-- [docs/POLICY.md](docs/POLICY.md) —— `apriv-policy/0.1` 和默认 Policy 实例
+- [docs/POLICY.md](docs/POLICY.md) —— `apriv-policy/0.1`/`0.2` 和默认 Policy 实例
 - [docs/PROGRESS.md](docs/PROGRESS.md) —— 当前开发进度：已实现什么、未实现什么、下次从哪里接着做
 - [docs/PRINCIPLES.md](docs/PRINCIPLES.md) —— 开发原则与当前 MVP 范围（与其他文档冲突时以它为准）
 - 历史审查记录见 [docs/reviews/](docs/reviews/)
 
 规范文档以英文为准。只有规格提供了中文译本；域规定与策略 Schema 仅以英文发布。
 ## 项目状态
-APRIV 0.1.0 处于早期 MVP 实现阶段：真实 NTFS 工作区可完成 `capture → compare → classify → report`。内置默认 Policy 产出诊断性 `UNKNOWN` 报告；`verify --policy FILE` 可加载自定义 Policy，显式宽松 Policy 可产出 `DRIFT`（退出码 3）。
-可信 `PASS`、完整一致性验证、独立审查与正式验收仍待完成。详见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+APRIV 0.1.0 处于早期 MVP 实现阶段：真实 NTFS 工作区可完成 `capture → compare → classify → report`。内置默认 Policy 产出诊断性 `UNKNOWN` 报告；`verify --policy FILE` 可加载自定义 Policy，显式宽松 Policy 可产出 `DRIFT`（退出码 3），`examples/policies/local-pass.json` 在放弃独立性 substantiation 时可在未改动工作区产出 `PASS`（退出码 0）。
+完整一致性验证、独立审查与正式验收仍待完成；`PASS` 所需的保证水平由所引用的 Policy 选择。详见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 ## 测试与 CI
 安装测试依赖（`pip install ".[test]"`）后，从仓库根目录运行 `.\.venv\Scripts\python.exe -m pytest -q`；采集与验证用例要求 Windows 及本地 NTFS 测试临时目录。
 [Windows CI](https://github.com/fulingfufu/apriv/actions/workflows/windows-ci.yml) · [Ubuntu CI](https://github.com/fulingfufu/apriv/actions/workflows/ubuntu-ci.yml)

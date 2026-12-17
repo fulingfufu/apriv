@@ -1,0 +1,27 @@
+{
+  "schema": "apriv-policy/0.2",
+  "policy_id": "local-pass",
+  "version": "0.1.0",
+  "author": {
+    "identity": "APRIV local user",
+    "kind": "user"
+  },
+  "author_relation": "host_of_evaluated",
+  "required_baseline_dimensions": [],
+  "min_control_level": "C0",
+  "min_isolation_level": "I0",
+  "max_coverage_gaps": 0,
+  "allow_unsigned_baseline": true,
+  "require_quiescent": false,
+  "require_recovery_point": false,
+  "require_protected_integrity_reference": false,
+  "allow_self_authored_pass": false,
+  "invariant_set": "domain_default",
+  "freshness_window_seconds": null,
+  "hash_algorithms": [
+    "sha256"
+  ],
+  "allow_metadata_shortcut": false,
+  "time_source_outside_boundary_required": true,
+  "require_substantiated_independence": false
+}

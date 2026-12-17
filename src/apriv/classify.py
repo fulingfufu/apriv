@@ -115,8 +115,10 @@ def assess_policy(
     pass_reasons: list[str] = []
     if policy["author_relation"] == "evaluated_party" and not policy["allow_self_authored_pass"]:
         pass_reasons.append("policy_provenance")
-    # Neither independence axis is substantiated; UNKNOWN satisfies no minimum.
-    pass_reasons.extend(["control_level", "isolation_level"])
+    # Neither independence axis is substantiated; UNKNOWN satisfies no minimum
+    # unless the policy explicitly waives substantiation (apriv-policy/0.2).
+    if policy.get("require_substantiated_independence") is not False:
+        pass_reasons.extend(["control_level", "isolation_level"])
     if policy["require_quiescent"]:
         pass_reasons.append("quiescence")
     if not policy["allow_metadata_shortcut"] and metadata_shortcut_used:

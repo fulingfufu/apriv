@@ -66,7 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="compare a workspace against a saved baseline",
         description=(
             "Compare a workspace against a saved baseline. Without --policy the built-in "
-            "apriv-default policy is used. Exit 0: PASS (reserved; not currently reachable); "
+            "apriv-default policy is used. Exit 0: PASS requires a Policy that waives "
+            "independence substantiation (for example examples/policies/local-pass.json); "
             "Exit 2: UNKNOWN report; Exit 3: DRIFT report; Exit 1: operational failure "
             "with empty stdout."
         ),
@@ -77,8 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--policy",
         metavar="FILE",
         help=(
-            "custom apriv-policy/0.1 JSON file; unreadable or invalid JSON is an "
-            "operational error, while JSON violating POLICY.md section 3 yields invalid_policy"
+            "custom apriv-policy/0.1 or apriv-policy/0.2 JSON file; unreadable or invalid "
+            "JSON is an operational error, while JSON violating POLICY.md section 3 yields invalid_policy"
         ),
     )
 
@@ -132,11 +133,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"apriv verify: error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(report, sort_keys=True, separators=(",", ":")))
+        if report["result"] == "PASS":
+            return 0
         if report["result"] == "DRIFT":
             return 3
         if report["result"] == "UNKNOWN":
             return 2
-        return 0
+        return 1
     try:
         result = create_baseline(
             root=args.root,

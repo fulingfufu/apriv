@@ -4,7 +4,7 @@
 
 产品主线处于 **0.1.0 早期 MVP 实现阶段**：内置默认 Policy 下 `capture → compare → classify → report` 闭环可运行并输出诊断性 `UNKNOWN`；独立审查复评与正式验收待进行。 [开发原则与 MVP 范围](PRINCIPLES.md)
 
-2026-12-15 本地全量测试：`Set-Location F:\APRIV\apriv; $env:PYTHONDONTWRITEBYTECODE='1'; .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` → `385 passed, 1 skipped in 4.39s`（唯一跳过为真实符号链接创建 `WinError 1314`）。
+2026-12-15 本地全量测试：`Set-Location F:\APRIV\apriv; $env:PYTHONDONTWRITEBYTECODE='1'; .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` → `403 passed, 1 skipped in 8.52s`（唯一跳过为真实符号链接创建 `WinError 1314`）。
 
 ## 已实现
 
@@ -14,10 +14,11 @@
 - 内置 `apriv-default`（`0.1.0`）Policy、结构化 JSON 报告（scope 回退、V → T → P 原因排序、`limitations` 与独立性字段）。
 - `apriv-report/0.1` 机器可读 schema（随包分发）、生产路径自校验（失败按操作错误）及 `apriv validate-report` CLI。
 - 自定义 Policy 文件加载与 POLICY §3 校验（`apriv verify --policy FILE`），按 MANIFEST §10.3.4 第 4–6 步分类；显式宽松 Policy 可产出 `DRIFT`（退出码 3），报告在 `policy.limitations` 逐项列出放宽。
+- 支持 `apriv-policy/0.2` 的 `require_substantiated_independence` 与 `examples/policies/local-pass.json`：显式 Policy 放弃独立性 substantiation 时，未改动且无覆盖缺口的工作区可产出 `PASS`（退出码 0），报告仍记录两条轴并就放弃项在 `policy.limitations` 披露；0.1 与默认 `apriv-default` 行为不变。
 
 ## 未实现 / 已知限制
 
-- 可信 `PASS` 与通用分类验收矩阵未实现；控制与隔离两轴及静止性仍未确立，当前 CLI 仍无法产出 `PASS`，可信判定依赖可复核的基线保护、完整覆盖及适用的独立性与静止性证据。 [POLICY §4](POLICY.md#4-default-policy) · [MANIFEST §8.1](MANIFEST.md#81-evidence-required-to-claim-a-protected-arrangement) · [MANIFEST §10.4](MANIFEST.md#104-pass-preconditions)
+- 可信 `PASS` 与通用分类验收矩阵未实现；当前 `PASS` 需显式 Policy（如 `local-pass.json`）放弃独立性 substantiation 及其他必要信任要求，控制与隔离两轴仍记为 `UNKNOWN`，默认 `apriv-default` 仍只产出 `UNKNOWN`。 [POLICY §4](POLICY.md#4-default-policy) · [MANIFEST §8.1](MANIFEST.md#81-evidence-required-to-claim-a-protected-arrangement) · [MANIFEST §10.4](MANIFEST.md#104-pass-preconditions)
 - 报告 schema 只做结构校验；嵌入 Manifest/Baseline Record 内部校验、完整 `evidence` 与 `evidence.policy_instance` 契约及 `metadata_shortcut` 内层类型仍待规范裁定，未实现完整 conformance。 [MANIFEST §11](MANIFEST.md#11-report-schema) · [MANIFEST §11.6](MANIFEST.md#116-scope-and-candidate-references)
 - `scope_mismatch` 与 `root_mismatch` 只有双 Manifest 向量证据；普通 CLI 复用基线 scope，当前没有 scope 覆盖的 CLI 接口（0.1.0 允许该边界）。 [MANIFEST §4.1](MANIFEST.md#41-scope-fields)
 - 末文件删除导致空观测时，`expect_empty_root=false` 的现有 scope 会使采集失败；可保留的重解析点打开失败以 `t=o` 加 `obs` 记录，打开后目标读取或校验失败仍终止采集；真实符号链接闭环本机验证受权限限制。 [MANIFEST §1.3](MANIFEST.md#13-symlink-policy) · [MANIFEST §2.4](MANIFEST.md#24-root-preconditions)
@@ -37,7 +38,7 @@
 
 ## 下一步
 
-- 实现可信 `PASS` 所需的可复核基线保护、独立性/静止性证据与相关规范裁定；显式宽松 Policy 示例见 `examples/policies/local-drift.json`（空 `required_baseline_dimensions` 依据 POLICY §2 合法）。
+- 推进可信 `PASS` 所需的可复核基线保护、独立性/静止性证据与相关规范裁定；显式示例见 `examples/policies/local-pass.json`（放弃独立性 substantiation）与 `examples/policies/local-drift.json`。
 - 交接待办见 `F:\APRIV\APRIV_TODO_2026-12-15.md`。
 
 历史进度、V Gate 审查表与验证记录见外部档案：`F:\APRIV-archive\progress-history-2026-12-15.md`
