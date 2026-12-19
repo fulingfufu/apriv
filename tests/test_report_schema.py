@@ -12,8 +12,9 @@ from typing import Any, Callable
 import pytest
 
 from apriv import report_schema
-from apriv.canonical import canonical_bytes
+from apriv.canonical import canonical_bytes, sha256_prefixed
 from apriv.cli import main
+from apriv.manifest import build_manifest, manifest_digest, scope_hash
 from apriv.report_schema import (
     ReportSchemaError,
     load_schema,
@@ -61,16 +62,58 @@ def _difference_record(
 def _base_report() -> dict[str, Any]:
     """A valid diagnostic MATCH report matching the current report shape."""
     file_entry = _file_entry("payload/state.bin")
-    manifest = {
-        "schema": "apriv-manifest/0.1",
-        "domain": "workspace-fs",
-        "entries": [file_entry],
-    }
+    manifest = build_manifest(
+        {
+            "root_id": "ws-fixture",
+            "recovery_point_id": "rp-fixture",
+            "expect_empty_root": False,
+            "follow_symlinks": False,
+            "case": "sensitive",
+            "normalize": "none",
+            "ignore": [],
+            "ignore_mode": "glob-v1",
+        },
+        {
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z",
+            "time_source": {
+                "kind": "local",
+                "identity": "Windows system clock",
+                "resolution": "1us",
+                "deviation": "not measured",
+            },
+            "quiescence": "UNKNOWN",
+            "adapter": "apriv-fs-adapter",
+            "adapter_version": "0.1.0",
+        },
+        [file_entry],
+        {
+            "provider": "fixture",
+            "identity": "fixture",
+            "policy_id": "apriv-default",
+        },
+    )
+    manifest_digest_value = manifest_digest(manifest)
+    manifest_scope_hash = scope_hash(manifest["scope"])
     record = {
         "schema": "apriv-baseline-record/0.1",
         "baseline_id": "bl-fixture",
         "task_id": None,
+        "root_id": "ws-fixture",
+        "manifest_path": "manifest.json",
+        "capture_completed_at": "2026-01-01T00:00:01Z",
+        "recovery_point_id": "rp-fixture",
+        "root_hash": manifest["root_hash"],
+        "manifest_digest": manifest_digest_value,
+        "creation_status": "created",
+        "trust_status": "not_evaluated",
+        "integrity_arrangement": "unprotected",
+        "coverage_gaps": [],
+        "ignored_path_count": 0,
+        "ignore_digest": sha256_prefixed(canonical_bytes([])),
+        "limitations": ["Synthetic fixture report."],
     }
+    record_digest = sha256_prefixed(canonical_bytes(record))
     return {
         "report_schema": "apriv-report/0.1",
         "report_id": "vr-fixture",
@@ -127,12 +170,12 @@ def _base_report() -> dict[str, Any]:
             "baseline_id": "bl-fixture",
             "task_id": None,
             "selected_by": "user",
-            "manifest_id": DIGEST_B,
-            "root_hash": DIGEST_B,
-            "manifest_digest": DIGEST_B,
-            "scope_hash": DIGEST_B,
+            "manifest_id": manifest_digest_value,
+            "root_hash": manifest["root_hash"],
+            "manifest_digest": manifest_digest_value,
+            "scope_hash": manifest_scope_hash,
             "validated": True,
-            "record_digest": {"value": DIGEST_B, "held_at": "report"},
+            "record_digest": {"value": record_digest, "held_at": "report"},
             "dimensions": {
                 "provenance": "declared_only",
                 "capture_context": "declared_only",
@@ -146,10 +189,10 @@ def _base_report() -> dict[str, Any]:
             "integrity_arrangement_status": "declared_only",
         },
         "observed": {
-            "manifest_id": DIGEST_B,
-            "root_hash": DIGEST_B,
-            "manifest_digest": DIGEST_B,
-            "scope_hash": DIGEST_B,
+            "manifest_id": manifest_digest_value,
+            "root_hash": manifest["root_hash"],
+            "manifest_digest": manifest_digest_value,
+            "scope_hash": manifest_scope_hash,
         },
         "evidence": {
             "baseline": {
@@ -429,23 +472,52 @@ def test_differences_with_gap_without_t_reason_must_be_drift() -> None:
 def test_evidence_unknown_fields_and_policy_instance_stay_open() -> None:
     report = _base_report()
     report["evidence"]["policy_instance"] = {"undeclared_future_field": [1, 2, 3]}
-    report["evidence"]["baseline"]["manifest"] = {"unvalidated": True}
-    report["evidence"]["baseline"]["record"] = {"arbitrary": "record body"}
     report["evidence"]["extra_future_field"] = "allowed"
     validate_report(report)
     report["evidence"]["policy_instance"] = ["unconstrained"]
     validate_report(report)
 
-
-def test_baseline_manifest_allows_object_or_null_and_rejects_other_types() -> None:
     report = _base_report()
+    report["evidence"]["baseline"]["manifest"] = {"unvalidated": True}
+    with pytest.raises(ReportSchemaError, match="/evidence/baseline/manifest"):
+        validate_report(report)
+
+    report = _base_report()
+    report["evidence"]["baseline"]["record"] = {"arbitrary": "record body"}
+    with pytest.raises(ReportSchemaError, match="/evidence/baseline/record"):
+        validate_report(report)
+
+
+def test_baseline_manifest_type_rules_and_validated_requires_manifest() -> None:
+    report = _base_report()
+    report["baseline"].update(
+        validated=False,
+        manifest_id=None,
+        manifest_digest=None,
+        root_hash=None,
+        scope_hash=None,
+        record_digest=None,
+    )
     report["evidence"]["baseline"]["manifest"] = None
     validate_report(report)
     for invalid in ([], 7, "manifest"):
         report = _base_report()
+        report["baseline"].update(
+            validated=False,
+            manifest_id=None,
+            manifest_digest=None,
+            root_hash=None,
+            scope_hash=None,
+            record_digest=None,
+        )
         report["evidence"]["baseline"]["manifest"] = invalid
         with pytest.raises(ReportSchemaError):
             validate_report(report)
+
+    report = _base_report()
+    report["evidence"]["baseline"]["manifest"] = None
+    with pytest.raises(ReportSchemaError, match="/evidence/baseline/manifest"):
+        validate_report(report)
 
 
 def test_observed_manifest_requires_object() -> None:
@@ -456,11 +528,302 @@ def test_observed_manifest_requires_object() -> None:
             validate_report(report)
 
 
-def test_baseline_record_remains_object_without_inner_validation() -> None:
+def test_baseline_record_remains_object() -> None:
     report = _base_report()
     report["evidence"]["baseline"]["record"] = []
     with pytest.raises(ReportSchemaError):
         validate_report(report)
+
+
+@pytest.mark.parametrize(("name", "mutate"), [
+    ("baseline-manifest-root-hash", lambda m: m.update(root_hash=DIGEST_B)),
+    ("baseline-manifest-entry-hash", lambda m: m["entries"][0].update(h=DIGEST_B)),
+    ("baseline-manifest-entry-unknown-field", lambda m: m["entries"][0].update(extra=True)),
+    ("baseline-manifest-scope-change", lambda m: m["scope"].update(root_id="other")),
+    ("baseline-manifest-extra-field", lambda m: m.update(extra_field=True)),
+])
+def test_tampered_embedded_baseline_manifest_is_rejected(
+    name: str, mutate: Callable[[dict[str, Any]], None],
+) -> None:
+    report = _base_report()
+    mutate(report["evidence"]["baseline"]["manifest"])
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/baseline/manifest:") for error in errors)
+
+
+@pytest.mark.parametrize(("name", "mutate"), [
+    ("observed-manifest-root-hash", lambda m: m.update(root_hash=DIGEST_B)),
+    ("observed-manifest-entry-hash", lambda m: m["entries"][0].update(h=DIGEST_B)),
+    ("observed-manifest-entry-unknown-field", lambda m: m["entries"][0].update(extra=True)),
+    ("observed-manifest-extra-field", lambda m: m.update(extra_field=True)),
+])
+def test_tampered_embedded_observed_manifest_is_rejected(
+    name: str, mutate: Callable[[dict[str, Any]], None],
+) -> None:
+    report = _base_report()
+    mutate(report["evidence"]["observed"]["manifest"])
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/observed/manifest:") for error in errors)
+
+
+@pytest.mark.parametrize(("name", "mutate"), [
+    ("record-trust-status", lambda r: r.update(trust_status="trusted")),
+    ("record-extra-field", lambda r: r.update(extra_field=True)),
+    ("record-missing-field", lambda r: r.pop("ignored_path_count")),
+    ("record-manifest-path", lambda r: r.update(manifest_path="../manifest.json")),
+    ("record-root-hash", lambda r: r.update(root_hash=DIGEST_B)),
+    ("record-ignore-digest", lambda r: r.update(ignore_digest=DIGEST_B)),
+])
+def test_tampered_embedded_baseline_record_is_rejected(
+    name: str, mutate: Callable[[dict[str, Any]], None],
+) -> None:
+    report = _base_report()
+    mutate(report["evidence"]["baseline"]["record"])
+    with pytest.raises(ReportSchemaError):
+        validate_report(report)
+
+
+@pytest.mark.parametrize("validated", [True, False])
+@pytest.mark.parametrize("held_at", ["report", "external_reference"])
+def test_embedded_baseline_record_digest_tamper_is_rejected(
+    validated: bool, held_at: str,
+) -> None:
+    report = _base_report()
+    report["baseline"]["record_digest"]["held_at"] = held_at
+    validate_report(report)
+    report["baseline"]["validated"] = validated
+    report["baseline"]["record_digest"]["value"] = DIGEST_A
+    errors = report_errors(report)
+    assert any(error.startswith("/baseline/record_digest/value:") for error in errors)
+
+
+def test_embedded_baseline_coverage_gap_cross_check_is_reused() -> None:
+    report = _base_report()
+    manifest = report["evidence"]["baseline"]["manifest"]
+    manifest["entries"][0].update(s=1, obs="io_error")
+    manifest["entries"][0].pop("h")
+    rebuilt = build_manifest(
+        manifest["scope"], manifest["capture"], manifest["entries"], manifest["provenance"],
+    )
+    report["evidence"]["baseline"]["manifest"] = rebuilt
+    report["evidence"]["observed"]["manifest"] = rebuilt
+    digest = manifest_digest(rebuilt)
+    for side in ("baseline", "observed"):
+        report[side].update(
+            manifest_id=digest,
+            manifest_digest=digest,
+            root_hash=rebuilt["root_hash"],
+            scope_hash=scope_hash(rebuilt["scope"]),
+        )
+    record = report["evidence"]["baseline"]["record"]
+    record.update(root_hash=rebuilt["root_hash"], manifest_digest=digest)
+    record["coverage_gaps"] = [{"path": "payload/state.bin", "kind": "io_error", "detail": "x"}]
+    report["baseline"]["record_digest"]["value"] = sha256_prefixed(canonical_bytes(record))
+    validate_report(report)
+
+    record["coverage_gaps"] = []
+    report["baseline"]["record_digest"]["value"] = sha256_prefixed(canonical_bytes(record))
+    with pytest.raises(ReportSchemaError, match="coverage_gaps"):
+        validate_report(report)
+
+
+@pytest.mark.parametrize(("name", "path", "value"), [
+    ("baseline-id", ("baseline", "baseline_id"), "bl-other"),
+    ("baseline-task-id", ("baseline", "task_id"), "task-other"),
+    ("baseline-manifest-id", ("baseline", "manifest_id"), DIGEST_A),
+    ("baseline-manifest-digest", ("baseline", "manifest_digest"), DIGEST_A),
+    ("baseline-root-hash", ("baseline", "root_hash"), DIGEST_A),
+    ("baseline-scope-hash", ("baseline", "scope_hash"), DIGEST_A),
+    ("observed-manifest-id", ("observed", "manifest_id"), DIGEST_A),
+    ("observed-manifest-digest", ("observed", "manifest_digest"), DIGEST_A),
+    ("observed-root-hash", ("observed", "root_hash"), DIGEST_A),
+    ("observed-scope-hash", ("observed", "scope_hash"), DIGEST_A),
+])
+def test_top_level_references_must_match_embedded_objects(
+    name: str, path: tuple[str, str], value: str,
+) -> None:
+    report = _base_report()
+    report[path[0]][path[1]] = value
+    errors = report_errors(report)
+    pointer = f"/{path[0]}/{path[1]}:"
+    assert any(error.startswith(pointer) for error in errors)
+
+
+def test_validated_true_requires_valid_embedded_record_and_manifest() -> None:
+    report = _base_report()
+    report["evidence"]["baseline"]["record"] = {}
+    with pytest.raises(ReportSchemaError, match="/evidence/baseline/record"):
+        validate_report(report)
+    report = _base_report()
+    report["evidence"]["baseline"]["manifest"] = None
+    with pytest.raises(ReportSchemaError, match="/evidence/baseline/manifest"):
+        validate_report(report)
+
+
+def test_validated_true_requires_record_digest() -> None:
+    report = _base_report()
+    report["baseline"]["record_digest"] = None
+    errors = report_errors(report)
+    assert any(
+        error.startswith("/baseline/record_digest:")
+        for error in errors
+    )
+    with pytest.raises(ReportSchemaError, match="/baseline/record_digest:"):
+        validate_report(report)
+
+
+def test_validated_false_accepts_existing_invalid_v_gate_evidence() -> None:
+    report = _base_report()
+    report["baseline"].update(
+        validated=False,
+        manifest_id=None,
+        manifest_digest=None,
+        root_hash=None,
+        scope_hash=None,
+        integrity_arrangement=None,
+        integrity_arrangement_status="not_established",
+        record_digest=None,
+    )
+    report["evidence"]["baseline"]["record"] = {"arbitrary": "invalid record body"}
+    report["evidence"]["baseline"]["manifest"] = {"invalid": True}
+    report["evidence"]["observed"] = None
+    report["observed"] = {
+        "manifest_id": None,
+        "root_hash": None,
+        "manifest_digest": None,
+        "scope_hash": None,
+    }
+    report["comparison"] = {"performed": False, "outcome": "NOT_PERFORMED"}
+    report["diagnostic_only"] = False
+    report["discrepancies"] = []
+    report["coverage_gaps"] = []
+    report["result"] = "UNKNOWN"
+    report["result_reason"] = "invalid_manifest"
+    report["result_reasons"] = ["invalid_manifest"]
+    validate_report(report)
+
+
+@pytest.mark.parametrize("field", ["manifest_digest", "manifest_id"])
+def test_validated_false_with_manifest_claim_rejects_forged_embedded_manifest(
+    field: str,
+) -> None:
+    report = _base_report()
+    report["baseline"].update(
+        validated=False,
+        manifest_digest=DIGEST_B if field == "manifest_digest" else None,
+        manifest_id=DIGEST_B if field == "manifest_id" else None,
+        record_digest=None,
+    )
+    report["evidence"]["baseline"]["manifest"] = {"forged": True}
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/baseline/manifest:") for error in errors)
+
+
+def test_validated_false_with_record_digest_claim_rejects_forged_embedded_record() -> None:
+    report = _base_report()
+    report["baseline"]["validated"] = False
+    report["evidence"]["baseline"]["record"] = {"forged": "record body"}
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/baseline/record:") for error in errors)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("baseline_id", "bl-other"),
+    ("task_id", "task-other"),
+])
+def test_validated_false_record_claim_still_checks_record_identity_fields(
+    field: str, value: str,
+) -> None:
+    report = _base_report()
+    report["baseline"]["validated"] = False
+    report["baseline"][field] = value
+    errors = report_errors(report)
+    assert any(error.startswith(f"/baseline/{field}:") for error in errors)
+
+
+@pytest.mark.parametrize("status", ["declared", "substantiated"])
+def test_performed_comparison_rejects_forged_observed_manifest_regardless_of_status(
+    status: str,
+) -> None:
+    report = _base_report()
+    report["evidence"]["observed"]["status"] = status
+    report["evidence"]["observed"]["manifest"]["root_hash"] = DIGEST_B
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/observed/manifest:") for error in errors)
+
+
+def test_performed_comparison_requires_embedded_observed_evidence() -> None:
+    report = _base_report()
+    report["evidence"]["observed"] = None
+    report["observed"] = {
+        "manifest_id": None,
+        "manifest_digest": None,
+        "root_hash": None,
+        "scope_hash": None,
+    }
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/observed:") for error in errors)
+
+
+@pytest.mark.parametrize("field", ["manifest_id", "manifest_digest"])
+def test_observed_reference_claim_rejects_forged_embedded_manifest(field: str) -> None:
+    report = _base_report()
+    report["comparison"] = {"performed": False, "outcome": "NOT_PERFORMED"}
+    report["diagnostic_only"] = False
+    report["result"] = "UNKNOWN"
+    report["result_reason"] = "scope_mismatch"
+    report["result_reasons"] = ["scope_mismatch"]
+    report["observed"] = {
+        "manifest_id": DIGEST_B if field == "manifest_id" else None,
+        "manifest_digest": DIGEST_B if field == "manifest_digest" else None,
+        "root_hash": None,
+        "scope_hash": None,
+    }
+    report["evidence"]["observed"]["manifest"]["root_hash"] = DIGEST_B
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/observed/manifest:") for error in errors)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("manifest_id", DIGEST_A),
+    ("manifest_digest", DIGEST_A),
+    ("root_hash", DIGEST_A),
+    ("scope_hash", DIGEST_A),
+])
+def test_observed_reference_without_embedded_evidence_is_rejected(
+    field: str, value: str,
+) -> None:
+    report = _base_report()
+    report["comparison"] = {"performed": False, "outcome": "NOT_PERFORMED"}
+    report["diagnostic_only"] = False
+    report["evidence"]["observed"] = None
+    report["observed"] = {
+        "manifest_id": None,
+        "manifest_digest": None,
+        "root_hash": None,
+        "scope_hash": None,
+    }
+    report["observed"][field] = value
+    report["result"] = "UNKNOWN"
+    report["result_reason"] = "scope_mismatch"
+    report["result_reasons"] = ["scope_mismatch"]
+    errors = report_errors(report)
+    assert any(error.startswith("/evidence/observed:") for error in errors)
+
+
+def test_validate_report_cli_rejects_embedded_manifest_tamper(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = _base_report()
+    report["evidence"]["baseline"]["manifest"]["root_hash"] = DIGEST_B
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert main(["validate-report", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload["valid"] is False
+    assert any(error.startswith("/evidence/baseline/manifest:") for error in payload["errors"])
 
 
 def _set(path: tuple[str | int, ...], value: Any) -> Callable[[dict[str, Any]], None]:

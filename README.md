@@ -43,7 +43,7 @@ $Verify | Set-Content -LiteralPath $ReportPath -Encoding utf8
 $ReportPath
 ```
 
-`capture` requires `--root` (the absolute workspace path), `--store` (outside the workspace), `--root-id` (the workspace identifier), and `--recovery-point-id` (the declared recovery point). Its stdout JSON provides `record_path` and `manifest_path`. Keep `$Store\<baseline-id>\record.json` and `manifest.json` together in their original baseline directory.
+`capture` requires `--root` (the absolute workspace path), `--store` (an absolute local drive path outside the workspace; relative paths, UNC/remote paths, and paths containing reparse points are rejected), `--root-id` (the workspace identifier), and `--recovery-point-id` (the declared recovery point). Its stdout JSON provides `record_path` and `manifest_path`. Keep `$Store\<baseline-id>\record.json` and `manifest.json` together in their original baseline directory.
 
 `verify` requires `--root` and `--baseline`. Pass the saved `record.json` as `--baseline`. The command writes JSON to stdout, and the example saves it to `$Demo\verify.json` outside the scanned tree. The example yields `DIFFERENCES`, one `CONTENT_CHANGED` discrepancy, and `UNKNOWN` with `diagnostic_only: true`. `MATCH` means the comparison found zero confirmed differences. Check `coverage_gaps` and `result` for what the report can conclude. `verify` validates every generated report against `apriv-report/0.1` before writing stdout; a schema validation failure is an operational error and no report is emitted.
 

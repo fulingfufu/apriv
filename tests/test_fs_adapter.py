@@ -921,6 +921,85 @@ def test_directory_change_during_enumeration_is_a_coverage_gap(tmp_path: Path, m
     assert any(issue.path == "sub" and issue.kind == "unstable" for issue in result.issues)
 
 
+def test_injected_root_instability_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "a.txt").write_bytes(b"a")
+    original = fs._scan_directory
+
+    def signal(handle, path, parts, scope, matcher):
+        entries, issues, ignored, unstable = original(handle, path, parts, scope, matcher)
+        return entries, issues, ignored, unstable or not parts
+
+    monkeypatch.setattr(fs, "_scan_directory", signal)
+    with pytest.raises(CaptureError, match="workspace root changed while it was being enumerated"):
+        _capture_root(tmp_path)
+
+
+def test_injected_subdirectory_instability_is_recorded_as_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "keep.txt").write_bytes(b"keep")
+    original = fs._scan_directory
+
+    def signal(handle, path, parts, scope, matcher):
+        entries, issues, ignored, unstable = original(handle, path, parts, scope, matcher)
+        return entries, issues, ignored, unstable or parts == ("sub",)
+
+    monkeypatch.setattr(fs, "_scan_directory", signal)
+    result = _capture_root(tmp_path)
+    entries = {entry["p"]: entry for entry in result.manifest["entries"]}
+    assert entries["sub"] == {"p": "sub", "t": "d", "obs": "io_error"}
+    assert "sub/keep.txt" in entries
+    assert any(issue.path == "sub" and issue.kind == "unstable" for issue in result.issues)
+
+
+def test_injected_non_pruned_ignored_parent_instability_is_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "keep.txt").write_bytes(b"keep")
+    original = fs._scan_directory
+
+    def signal(handle, path, parts, scope, matcher):
+        entries, issues, ignored, unstable = original(handle, path, parts, scope, matcher)
+        return entries, issues, ignored, unstable or parts == ("sub",)
+
+    monkeypatch.setattr(fs, "_scan_directory", signal)
+    result = _capture_root(tmp_path, ignore=["sub"])
+    entries = {entry["p"]: entry for entry in result.manifest["entries"]}
+    assert "sub" not in entries
+    assert "sub/keep.txt" in entries
+    assert result.ignored_path_count == 1
+    assert any(issue.path == "sub" and issue.kind == "unstable" for issue in result.issues)
+
+
+def test_pruned_ignored_subtree_keeps_exclusion_count_without_stability_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "keep.txt").write_bytes(b"keep")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "nested.txt").write_bytes(b"nested")
+    original = fs._scan_directory
+    scanned_parts: list[tuple[str, ...]] = []
+
+    def signal(handle, path, parts, scope, matcher):
+        scanned_parts.append(parts)
+        return original(handle, path, parts, scope, matcher)
+
+    monkeypatch.setattr(fs, "_scan_directory", signal)
+    result = _capture_root(tmp_path, ignore=["sub/"])
+    assert [entry["p"] for entry in result.manifest["entries"]] == ["keep.txt"]
+    assert result.ignored_path_count == 2
+    assert result.issues == ()
+    assert all(parts[:1] != ("sub",) for parts in scanned_parts)
+    assert any("not stability-checked" in note for note in result.limitations)
+
+
 def test_opening_a_missing_child_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real = fs._kernel()
     monkeypatch.setattr(fs, "_kernel", lambda: _FaultyKernel(real, "open_missing"))

@@ -215,9 +215,8 @@ def _reject_non_integer(value: str) -> None:
     raise ManifestValidationError(f"JSON document contains a non-integer number: {value!r}")
 
 
-def load_json_document(path: Path) -> Any:
-    """Keep OS read errors separate from invalid bytes or JSON values."""
-    raw = path.read_bytes()
+def parse_json_document(raw: bytes, source: object) -> Any:
+    """Parse JSON bytes with the profile's duplicate and number restrictions."""
     try:
         return json.loads(
             raw.decode("utf-8", errors="strict"),
@@ -226,7 +225,12 @@ def load_json_document(path: Path) -> Any:
             parse_float=_reject_non_integer,
         )
     except (ValueError, RecursionError) as exc:
-        raise ManifestValidationError(f"invalid JSON document {path}: {exc}") from exc
+        raise ManifestValidationError(f"invalid JSON document {source}: {exc}") from exc
+
+
+def load_json_document(path: Path) -> Any:
+    """Keep OS read errors separate from invalid bytes or JSON values."""
+    return parse_json_document(path.read_bytes(), path)
 
 
 def load_manifest(path: Path) -> dict[str, Any]:

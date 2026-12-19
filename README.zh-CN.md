@@ -43,7 +43,7 @@ $Verify | Set-Content -LiteralPath $ReportPath -Encoding utf8
 $ReportPath
 ```
 
-`capture` 必填 `--root`（工作区绝对路径）、`--store`（工作区外的存储目录）、`--root-id`（工作区标识）和 `--recovery-point-id`（声明的恢复点标识）。stdout 的 JSON 提供 `record_path` 和 `manifest_path`。请将 `$Store\<baseline-id>\record.json` 和 `manifest.json` 保存在原基线目录内。
+`capture` 必填 `--root`（工作区绝对路径）、`--store`（工作区外的绝对本地盘路径；相对路径、UNC/远程路径、重解析点路径会被拒绝）、`--root-id`（工作区标识）和 `--recovery-point-id`（声明的恢复点标识）。stdout 的 JSON 提供 `record_path` 和 `manifest_path`。请将 `$Store\<baseline-id>\record.json` 和 `manifest.json` 保存在原基线目录内。
 
 `verify` 必填 `--root` 和 `--baseline`，后者指向已保存的 `record.json`。命令向 stdout 写 JSON，示例将它保存到工作区外的 `$Demo\verify.json`。预期报告为 `DIFFERENCES`、一条 `CONTENT_CHANGED` 和诊断性 `UNKNOWN`，并带有 `diagnostic_only: true`。`MATCH` 表示比较未发现可确认差异，覆盖情况和最终判定分别查看 `coverage_gaps` 与 `result`。`verify` 在写 stdout 前用 `apriv-report/0.1` 校验每份生成的报告；校验失败按操作错误处理，不输出报告。
 

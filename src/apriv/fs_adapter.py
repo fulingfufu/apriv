@@ -233,6 +233,13 @@ def _kernel() -> Any:
             ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
         ]
         library.ReadFile.restype = ctypes.c_int
+        library.WriteFile.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+        ]
+        library.WriteFile.restype = ctypes.c_int
+        library.FlushFileBuffers.argtypes = [ctypes.c_void_p]
+        library.FlushFileBuffers.restype = ctypes.c_int
         _kernel32 = library
     return _kernel32
 
@@ -242,7 +249,7 @@ def _drive_type(drive: str) -> int:
     return _kernel().GetDriveTypeW(drive + "\\")
 
 
-def _open_directory_handle(path: str, label: str) -> int:
+def _open_directory_handle(path: str, label: str, *, missing_ok: bool = False) -> int | None:
     handle = _kernel().CreateFileW(
         path,
         _PIN_ACCESS,
@@ -255,9 +262,12 @@ def _open_directory_handle(path: str, label: str) -> int:
     # CreateFileW reports failure as INVALID_HANDLE_VALUE (or NULL under ctypes);
     # both must be rejected explicitly, never treated as a valid handle.
     if handle is None or handle == _INVALID_HANDLE_VALUE:
+        error = ctypes.get_last_error()
+        if missing_ok and error in {_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND}:
+            return None
         raise CaptureError(
             f"{label} is unavailable or cannot be pinned: {path} "
-            f"(winerror={ctypes.get_last_error()})"
+            f"(winerror={error})"
         )
     return handle
 
@@ -266,14 +276,14 @@ def _close_handle(handle: int) -> None:
     _kernel().CloseHandle(ctypes.c_void_p(handle))
 
 
-def _final_path(handle: int) -> str:
+def _final_path(handle: int, label: str = "workspace root") -> str:
     buffer = ctypes.create_unicode_buffer(_FINAL_PATH_BUFFER)
     length = _kernel().GetFinalPathNameByHandleW(
         handle, buffer, _FINAL_PATH_BUFFER, _VOLUME_NAME_DOS | _FILE_NAME_NORMALIZED,
     )
     if length == 0 or length >= _FINAL_PATH_BUFFER:
         raise CaptureError(
-            f"workspace root has no usable final path (winerror={ctypes.get_last_error()})"
+            f"{label} has no usable final path (winerror={ctypes.get_last_error()})"
         )
     return buffer.value
 
@@ -310,9 +320,13 @@ def _file_id(handle: int, path: str) -> tuple[int, bytes]:
     return identity
 
 
-def _open_component(component: str, label: str) -> tuple[int, tuple[int, bytes]]:
+def _open_component(
+    component: str, label: str, *, missing_ok: bool = False,
+) -> tuple[int, tuple[int, bytes]] | None:
     """Open one path component without following reparse points and pin it."""
-    handle = _open_directory_handle(component, label)
+    handle = _open_directory_handle(component, label, missing_ok=missing_ok)
+    if handle is None:
+        return None
     try:
         attributes, tag = _attribute_tag(handle, component)
         if attributes & _REPARSE_POINT:
@@ -335,7 +349,9 @@ class _RootPath:
     path: str
 
 
-def _normalize_root_input(root: str | os.PathLike[str]) -> _RootPath:
+def _normalize_root_input(
+    root: str | os.PathLike[str], *, label: str = "workspace root",
+) -> _RootPath:
     """Validate a user-supplied root without resolving any alias for it.
 
     abspath is deliberately not used: it silently strips trailing dots/spaces and
@@ -347,18 +363,18 @@ def _normalize_root_input(root: str | os.PathLike[str]) -> _RootPath:
     try:
         raw = os.fspath(root)
     except TypeError as exc:
-        raise CaptureError(f"workspace root is not a path: {root!r}") from exc
+        raise CaptureError(f"{label} is not a path: {root!r}") from exc
     if isinstance(raw, bytes):
-        raise CaptureError(f"workspace root must be a text path: {raw!r}")
+        raise CaptureError(f"{label} must be a text path: {raw!r}")
     value = raw.replace("/", "\\")
     if value.upper().startswith(("GLOBALROOT", "\\GLOBALROOT")):
-        raise CaptureError(f"workspace root must not use a GLOBALROOT path: {raw!r}")
+        raise CaptureError(f"{label} must not use a GLOBALROOT path: {raw!r}")
     if value.startswith("\\\\"):
         raise CaptureError(
-            f"workspace root must not be a UNC, device, or verbatim path: {raw!r}"
+            f"{label} must not be a UNC, device, or verbatim path: {raw!r}"
         )
     if value.startswith("\\??\\"):
-        raise CaptureError(f"workspace root must not use a \\??\\ device path: {raw!r}")
+        raise CaptureError(f"{label} must not use a \\??\\ device path: {raw!r}")
     drive, tail = os.path.splitdrive(value)
     if (
         len(drive) != 2
@@ -367,7 +383,7 @@ def _normalize_root_input(root: str | os.PathLike[str]) -> _RootPath:
         or not tail.startswith("\\")
     ):
         raise CaptureError(
-            f"workspace root must be an absolute drive-letter path (for example D:\\workspace): {raw!r}"
+            f"{label} must be an absolute drive-letter path (for example D:\\workspace): {raw!r}"
         )
     value = re.sub(r"\\{2,}", "\\\\", value)
     drive, tail = os.path.splitdrive(value)
@@ -375,15 +391,15 @@ def _normalize_root_input(root: str | os.PathLike[str]) -> _RootPath:
     for part in parts:
         if part in {".", ".."}:
             raise CaptureError(
-                f"workspace root must not contain '.' or '..' components: {raw!r}"
+                f"{label} must not contain '.' or '..' components: {raw!r}"
             )
         if part.endswith(".") or part.endswith(" "):
             raise CaptureError(
-                f"workspace root must not contain components ending in '.' or a space: {raw!r}"
+                f"{label} must not contain components ending in '.' or a space: {raw!r}"
             )
         if ":" in part:
             raise CaptureError(
-                f"workspace root must not select an alternate data stream: {raw!r}"
+                f"{label} must not select an alternate data stream: {raw!r}"
             )
     return _RootPath(drive=drive, parts=parts, path=os.path.normpath(value))
 
@@ -1236,6 +1252,11 @@ def _scan_directory(
                 entries.extend(child_entries)
                 issues.extend(child_issues)
                 ignored_count += child_ignored
+                if unstable:
+                    issues.append(CollectionIssue(
+                        relative, "unstable",
+                        "directory changed while it was being enumerated",
+                    ))
                 continue
             entries.extend(child_entries)
             issues.extend(child_issues)

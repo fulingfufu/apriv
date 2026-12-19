@@ -15,6 +15,19 @@ from functools import lru_cache
 from importlib import resources
 from typing import Any
 
+from .baseline import (
+    BaselineStoreError,
+    validate_baseline_binding,
+    validate_baseline_record,
+)
+from .canonical import canonical_bytes, sha256_prefixed
+from .manifest import (
+    ManifestValidationError,
+    manifest_digest,
+    scope_hash,
+    validate_manifest,
+)
+
 REPORT_SCHEMA_ID = "apriv-report/0.1"
 SCHEMA_NAME = "apriv-report-0.1.schema.json"
 SUPPORTED_SCHEMA_KEYWORDS = frozenset({
@@ -351,6 +364,128 @@ def _reason_key(token: str) -> tuple[int, int, bytes] | None:
     return None
 
 
+def _embedded_evidence_errors(report: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    baseline = report["baseline"]
+    evidence = report["evidence"]
+    evidence_baseline = evidence["baseline"]
+    validated = baseline["validated"]
+    record_digest = baseline["record_digest"]
+    record_claimed = record_digest is not None
+    if validated and record_digest is None:
+        errors.append("/baseline/record_digest: validated baseline requires a record digest")
+    manifest_claimed = (
+        baseline["manifest_id"] is not None
+        or baseline["manifest_digest"] is not None
+    )
+    need_record = validated or record_claimed
+    need_manifest = validated or manifest_claimed
+
+    record: Any = None
+    record_valid = False
+    if need_record:
+        try:
+            record = validate_baseline_record(evidence_baseline["record"])
+            record_valid = True
+        except (BaselineStoreError, ValueError) as exc:
+            errors.append(f"/evidence/baseline/record: {exc}")
+        if record_valid and (validated or record_claimed):
+            if baseline["baseline_id"] != record["baseline_id"]:
+                errors.append("/baseline/baseline_id: does not match embedded baseline record")
+            if baseline["task_id"] != record["task_id"]:
+                errors.append("/baseline/task_id: does not match embedded baseline record")
+        if record_claimed and record_valid:
+            try:
+                actual_digest = sha256_prefixed(canonical_bytes(record))
+            except ValueError as exc:
+                errors.append(
+                    f"/baseline/record_digest/value: cannot compute embedded baseline record digest: {exc}"
+                )
+            else:
+                if record_digest["value"] != actual_digest:
+                    errors.append(
+                        "/baseline/record_digest/value: does not match embedded baseline record digest"
+                    )
+
+    manifest: Any = None
+    manifest_valid = False
+    digest = ""
+    manifest_root_hash = ""
+    manifest_scope_hash = ""
+    if need_manifest:
+        try:
+            manifest = evidence_baseline["manifest"]
+            if manifest is None:
+                raise ManifestValidationError("embedded baseline manifest is required")
+            validate_manifest(manifest)
+            digest = manifest_digest(manifest)
+            manifest_root_hash = manifest["root_hash"]
+            manifest_scope_hash = scope_hash(manifest["scope"])
+            manifest_valid = True
+        except (ManifestValidationError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"/evidence/baseline/manifest: {exc}")
+        if manifest_valid and (validated or manifest_claimed):
+            if baseline["manifest_id"] != digest:
+                errors.append("/baseline/manifest_id: does not match embedded manifest digest")
+            if baseline["manifest_digest"] != digest:
+                errors.append("/baseline/manifest_digest: does not match embedded manifest")
+            if baseline["root_hash"] != manifest_root_hash:
+                errors.append("/baseline/root_hash: does not match embedded manifest")
+            if baseline["scope_hash"] != manifest_scope_hash:
+                errors.append("/baseline/scope_hash: does not match embedded manifest scope")
+
+    if validated and record_valid and manifest_valid:
+        try:
+            validate_baseline_binding(record, manifest, digest)
+        except (BaselineStoreError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"/evidence/baseline: {exc}")
+
+    observed = report["observed"]
+    evidence_observed = evidence["observed"]
+    performed = report["comparison"]["performed"]
+    observed_claimed = (
+        observed["manifest_id"] is not None
+        or observed["manifest_digest"] is not None
+    )
+    observed_refs_nonnull = any(
+        observed[name] is not None
+        for name in ("manifest_id", "manifest_digest", "root_hash", "scope_hash")
+    )
+    if evidence_observed is None:
+        if performed:
+            errors.append(
+                "/evidence/observed: comparison performed requires an embedded observed manifest"
+            )
+        elif observed_refs_nonnull:
+            errors.append(
+                "/evidence/observed: observed references require an embedded observed manifest"
+            )
+    elif performed or observed_claimed:
+        observed_valid = False
+        observed_manifest: Any = evidence_observed["manifest"]
+        observed_digest = ""
+        observed_root_hash = ""
+        observed_scope_hash = ""
+        try:
+            validate_manifest(observed_manifest)
+            observed_digest = manifest_digest(observed_manifest)
+            observed_root_hash = observed_manifest["root_hash"]
+            observed_scope_hash = scope_hash(observed_manifest["scope"])
+            observed_valid = True
+        except (ManifestValidationError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"/evidence/observed/manifest: {exc}")
+        if observed_valid:
+            if observed["manifest_id"] != observed_digest:
+                errors.append("/observed/manifest_id: does not match embedded observed manifest digest")
+            if observed["manifest_digest"] != observed_digest:
+                errors.append("/observed/manifest_digest: does not match embedded observed manifest")
+            if observed["root_hash"] != observed_root_hash:
+                errors.append("/observed/root_hash: does not match embedded observed manifest")
+            if observed["scope_hash"] != observed_scope_hash:
+                errors.append("/observed/scope_hash: does not match embedded observed manifest scope")
+    return errors
+
+
 def _semantic_errors(report: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     reasons = report["result_reasons"]
@@ -463,6 +598,7 @@ def _semantic_errors(report: dict[str, Any]) -> list[str]:
                     errors.append(
                         f"{record_path}/{side}/p: entry path must equal record path"
                     )
+    errors.extend(_embedded_evidence_errors(report))
     return errors
 
 
